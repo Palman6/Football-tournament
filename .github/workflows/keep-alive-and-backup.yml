@@ -1,0 +1,46 @@
+# Keeps the free Supabase project from pausing between tournaments,
+# and saves a weekly database backup you can download from the Actions tab.
+#
+# Add these in GitHub: repo Settings > Secrets and variables > Actions
+#   SUPABASE_URL       https://your-project-ref.supabase.co
+#   SUPABASE_ANON_KEY  your public anon/publishable key
+#   SUPABASE_DB_URL    connection string from Supabase (Connect > Session pooler), with your DB password
+name: Keep alive and backup
+
+on:
+  schedule:
+    - cron: "17 3 * * *"   # every day, 09:17 Bhutan Time
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Query the database
+        run: |
+          curl -fsS "${{ secrets.SUPABASE_URL }}/rest/v1/editions?select=id&limit=1" \
+            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" > /dev/null
+
+  backup:
+    # Runs on Sundays, or whenever you start the workflow by hand.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check day
+        id: day
+        run: echo "dow=$(date -u +%u)" >> "$GITHUB_OUTPUT"
+      - name: Dump public schema
+        if: github.event_name == 'workflow_dispatch' || steps.day.outputs.dow == '7'
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          docker run --rm -e DB_URL postgres:17 \
+            pg_dump "$DB_URL" --schema=public --no-owner --no-privileges > backup.sql
+          gzip backup.sql
+      - name: Upload backup
+        if: github.event_name == 'workflow_dispatch' || steps.day.outputs.dow == '7'
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-backup-${{ github.run_id }}
+          path: backup.sql.gz
+          retention-days: 90

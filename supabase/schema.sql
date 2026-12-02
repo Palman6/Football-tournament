@@ -1,0 +1,662 @@
+-- =====================================================================
+-- Football Tournament Hub: database schema
+-- Paste this whole file into Supabase > SQL Editor and click "Run".
+-- Safe to run once on a fresh project.
+-- =====================================================================
+
+create extension if not exists pgcrypto;
+
+-- Tournament time zone (Bhutan Time, UTC+6). Change here if needed.
+create or replace function public.tournament_tz() returns text
+language sql immutable as $$ select 'Asia/Thimphu'::text $$;
+
+-- ---------------------------------------------------------------------
+-- Enums
+-- ---------------------------------------------------------------------
+create type public.match_status as enum ('scheduled','delayed','live','half_time','finished','postponed');
+create type public.match_stage  as enum ('group','round_of_16','quarter_final','semi_final','third_place','final');
+create type public.event_type   as enum ('goal','penalty_goal','own_goal','yellow','red');
+create type public.news_type    as enum ('announcement','match_report','result','team_news');
+create type public.category_gender as enum ('open','men','women');
+
+-- ---------------------------------------------------------------------
+-- Admins: only users listed here can change data.
+-- After creating your admin user in Authentication > Users, run:
+--   insert into public.admins (user_id) values ('<the user id>');
+-- ---------------------------------------------------------------------
+create table public.admins (
+  user_id    uuid primary key references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.admins where user_id = auth.uid());
+$$;
+
+-- ---------------------------------------------------------------------
+-- Core tables
+-- ---------------------------------------------------------------------
+create table public.editions (
+  id         uuid primary key default gen_random_uuid(),
+  name       text not null,                 -- e.g. "Spring Cup 2027"
+  logo_url   text,                          -- shown in the public header
+  background_url text,                      -- photo shown faintly behind every page
+  venue      text,
+  start_date date,
+  end_date   date,
+  is_current boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create unique index editions_one_current on public.editions (is_current) where is_current;
+
+create table public.categories (
+  id                  uuid primary key default gen_random_uuid(),
+  edition_id          uuid not null references public.editions(id) on delete cascade,
+  name                text not null,        -- "Open", "Veterans 30+", "Women"
+  short_name          text,
+  gender              public.category_gender not null default 'open',
+  min_age             int,
+  max_age             int,
+  half_length_minutes int not null default 20,
+  break_minutes       int not null default 5,
+  badge_color         text not null default '#0E4D3B',
+  sort_order          int not null default 0,
+  created_at          timestamptz not null default now()
+);
+
+create table public.groups (
+  id          uuid primary key default gen_random_uuid(),
+  category_id uuid not null references public.categories(id) on delete cascade,
+  code        text not null,                -- "A", "B"
+  name        text,                         -- "Group A"
+  unique (category_id, code)
+);
+
+-- Teams and players are permanent and reused across editions.
+create table public.teams (
+  id         uuid primary key default gen_random_uuid(),
+  name       text not null unique,
+  short_name text,
+  logo_url   text,
+  home_town  text,
+  founded    int,
+  bio        text,
+  created_at timestamptz not null default now()
+);
+
+create table public.players (
+  id         uuid primary key default gen_random_uuid(),
+  full_name  text not null,
+  dob        date,
+  position   text check (position in ('GK','DF','MF','FW')),
+  photo_url  text,
+  bio        text,
+  created_at timestamptz not null default now()
+);
+
+-- A team taking part in one category of one edition.
+create table public.team_entries (
+  id          uuid primary key default gen_random_uuid(),
+  team_id     uuid not null references public.teams(id) on delete cascade,
+  category_id uuid not null references public.categories(id) on delete cascade,
+  group_id    uuid references public.groups(id) on delete set null,
+  coach       text,
+  created_at  timestamptz not null default now(),
+  unique (team_id, category_id)
+);
+
+-- A player registered in a team's squad for one category.
+create table public.squad_entries (
+  id            uuid primary key default gen_random_uuid(),
+  team_entry_id uuid not null references public.team_entries(id) on delete cascade,
+  player_id     uuid not null references public.players(id) on delete cascade,
+  jersey_no     int,
+  is_captain    boolean not null default false,
+  unique (team_entry_id, player_id),
+  unique (team_entry_id, jersey_no)
+);
+
+create table public.matches (
+  id                     uuid primary key default gen_random_uuid(),
+  category_id            uuid not null references public.categories(id) on delete cascade,
+  group_id               uuid references public.groups(id) on delete set null,
+  stage                  public.match_stage not null default 'group',
+  code                   text,              -- short id for knockouts, e.g. "SF1"
+  home_entry_id          uuid references public.team_entries(id) on delete set null,
+  away_entry_id          uuid references public.team_entries(id) on delete set null,
+  home_placeholder       text,              -- "A1", "B2", "P1", "W:SF1", "L:SF2"
+  away_placeholder       text,
+  planned_kickoff_at     timestamptz not null,
+  original_kickoff_at    timestamptz,       -- set when the schedule is shifted
+  actual_kickoff_at      timestamptz,
+  second_half_started_at timestamptz,
+  finished_at            timestamptz,
+  status                 public.match_status not null default 'scheduled',
+  home_score             int not null default 0,
+  away_score             int not null default 0,
+  home_penalties         int,
+  away_penalties         int,
+  referee                text,
+  notes                  text,
+  created_at             timestamptz not null default now(),
+  unique (category_id, code),
+  check (home_entry_id is null or away_entry_id is null or home_entry_id <> away_entry_id)
+);
+create index matches_kickoff_idx on public.matches (planned_kickoff_at);
+
+-- Everything (scores, standings, stats) is derived from these events.
+-- For an own goal, team_entry_id is the team of the player who scored it;
+-- the goal counts for the other side.
+create table public.match_events (
+  id               uuid primary key default gen_random_uuid(),
+  match_id         uuid not null references public.matches(id) on delete cascade,
+  team_entry_id    uuid not null references public.team_entries(id) on delete cascade,
+  player_id        uuid references public.players(id) on delete set null,
+  assist_player_id uuid references public.players(id) on delete set null,
+  type             public.event_type not null,
+  minute           int,
+  created_at       timestamptz not null default now()
+);
+create index match_events_match_idx on public.match_events (match_id);
+
+create table public.news (
+  id           uuid primary key default gen_random_uuid(),
+  edition_id   uuid references public.editions(id) on delete set null,
+  category_id  uuid references public.categories(id) on delete set null,
+  team_id      uuid references public.teams(id) on delete set null,
+  match_id     uuid references public.matches(id) on delete set null,
+  type         public.news_type not null default 'announcement',
+  title        text not null,
+  summary      text,
+  body         text,
+  cover_url    text,
+  is_published boolean not null default true,
+  published_at timestamptz not null default now(),
+  created_at   timestamptz not null default now()
+);
+
+create table public.news_photos (
+  id         uuid primary key default gen_random_uuid(),
+  news_id    uuid not null references public.news(id) on delete cascade,
+  url        text not null,
+  caption    text,
+  sort_order int not null default 0
+);
+
+create table public.awards (
+  id            uuid primary key default gen_random_uuid(),
+  category_id   uuid not null references public.categories(id) on delete cascade,
+  title         text not null default 'Player of the Tournament',
+  player_id     uuid references public.players(id) on delete set null,
+  team_entry_id uuid references public.team_entries(id) on delete set null,
+  note          text,
+  unique (category_id, title)
+);
+
+-- ---------------------------------------------------------------------
+-- Validation triggers
+-- ---------------------------------------------------------------------
+
+-- Squad: age limits of the category, and one team per player per category.
+create or replace function public.check_squad_entry() returns trigger
+language plpgsql as $$
+declare
+  v_min int; v_max int; v_ref date; v_cat uuid; v_cat_name text;
+  v_dob date; v_age int; v_name text;
+begin
+  select c.min_age, c.max_age, coalesce(e.start_date, current_date), c.id, c.name
+    into v_min, v_max, v_ref, v_cat, v_cat_name
+  from public.team_entries te
+  join public.categories c on c.id = te.category_id
+  join public.editions e on e.id = c.edition_id
+  where te.id = new.team_entry_id;
+
+  select dob, full_name into v_dob, v_name from public.players where id = new.player_id;
+
+  if exists (
+    select 1 from public.squad_entries se
+    join public.team_entries te on te.id = se.team_entry_id
+    where se.player_id = new.player_id and te.category_id = v_cat and se.id <> new.id
+  ) then
+    raise exception '% is already registered with another team in %.', v_name, v_cat_name;
+  end if;
+
+  if v_dob is not null then
+    v_age := date_part('year', age(v_ref, v_dob))::int;
+    if v_min is not null and v_age < v_min then
+      raise exception '% is % years old. % requires age % or above.', v_name, v_age, v_cat_name, v_min;
+    end if;
+    if v_max is not null and v_age > v_max then
+      raise exception '% is % years old. % allows age % or below.', v_name, v_age, v_cat_name, v_max;
+    end if;
+  end if;
+  return new;
+end $$;
+
+create trigger squad_entries_check before insert or update on public.squad_entries
+for each row execute function public.check_squad_entry();
+
+-- Matches: both teams must belong to the match's category.
+create or replace function public.check_match_teams() returns trigger
+language plpgsql as $$
+begin
+  if new.home_entry_id is not null and not exists
+     (select 1 from public.team_entries where id = new.home_entry_id and category_id = new.category_id) then
+    raise exception 'The home team is not entered in this category.';
+  end if;
+  if new.away_entry_id is not null and not exists
+     (select 1 from public.team_entries where id = new.away_entry_id and category_id = new.category_id) then
+    raise exception 'The away team is not entered in this category.';
+  end if;
+  return new;
+end $$;
+
+create trigger matches_check_teams before insert or update on public.matches
+for each row execute function public.check_match_teams();
+
+-- Events: the team must be playing in that match.
+create or replace function public.check_match_event() returns trigger
+language plpgsql as $$
+begin
+  if not exists (select 1 from public.matches m where m.id = new.match_id
+                 and new.team_entry_id in (m.home_entry_id, m.away_entry_id)) then
+    raise exception 'That team is not playing in this match.';
+  end if;
+  return new;
+end $$;
+
+create trigger match_events_check before insert or update on public.match_events
+for each row execute function public.check_match_event();
+
+-- Keep the cached score on matches in sync with goal events.
+create or replace function public.recompute_match_score(p_match uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare m public.matches%rowtype;
+begin
+  select * into m from public.matches where id = p_match;
+  if not found then return; end if;
+  update public.matches set
+    home_score = (select count(*) from public.match_events e where e.match_id = p_match and (
+                   (e.type in ('goal','penalty_goal') and e.team_entry_id = m.home_entry_id) or
+                   (e.type = 'own_goal' and e.team_entry_id = m.away_entry_id))),
+    away_score = (select count(*) from public.match_events e where e.match_id = p_match and (
+                   (e.type in ('goal','penalty_goal') and e.team_entry_id = m.away_entry_id) or
+                   (e.type = 'own_goal' and e.team_entry_id = m.home_entry_id)))
+  where id = p_match;
+end $$;
+
+create or replace function public.match_events_score_trigger() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op in ('UPDATE','DELETE') then perform public.recompute_match_score(old.match_id); end if;
+  if tg_op in ('INSERT','UPDATE') then perform public.recompute_match_score(new.match_id); end if;
+  return null;
+end $$;
+
+create trigger match_events_score after insert or update or delete on public.match_events
+for each row execute function public.match_events_score_trigger();
+
+-- ---------------------------------------------------------------------
+-- Read views (security_invoker: they follow the same access rules as tables)
+-- ---------------------------------------------------------------------
+create view public.v_matches with (security_invoker = on) as
+select
+  m.*,
+  c.edition_id, c.name as category_name, c.short_name as category_short,
+  c.badge_color, c.half_length_minutes, c.break_minutes, c.sort_order as category_sort,
+  g.code as group_code, g.name as group_name,
+  ht.id as home_team_id, coalesce(ht.name, m.home_placeholder, 'TBD') as home_name,
+  ht.short_name as home_short, ht.logo_url as home_logo,
+  awt.id as away_team_id, coalesce(awt.name, m.away_placeholder, 'TBD') as away_name,
+  awt.short_name as away_short, awt.logo_url as away_logo,
+  (m.planned_kickoff_at at time zone public.tournament_tz())::date as match_day
+from public.matches m
+join public.categories c on c.id = m.category_id
+left join public.groups g on g.id = m.group_id
+left join public.team_entries hte on hte.id = m.home_entry_id
+left join public.teams ht on ht.id = hte.team_id
+left join public.team_entries ate on ate.id = m.away_entry_id
+left join public.teams awt on awt.id = ate.team_id;
+
+create view public.v_match_events with (security_invoker = on) as
+select
+  e.*,
+  p.full_name as player_name,
+  ap.full_name as assist_name,
+  se.jersey_no
+from public.match_events e
+left join public.players p on p.id = e.player_id
+left join public.players ap on ap.id = e.assist_player_id
+left join public.squad_entries se on se.team_entry_id = e.team_entry_id and se.player_id = e.player_id;
+
+create view public.v_entries with (security_invoker = on) as
+select
+  te.id, te.team_id, te.category_id, te.group_id, te.coach,
+  t.name, t.short_name, t.logo_url,
+  c.edition_id, c.name as category_name, c.short_name as category_short, c.badge_color, c.sort_order as category_sort,
+  g.code as group_code, g.name as group_name
+from public.team_entries te
+join public.teams t on t.id = te.team_id
+join public.categories c on c.id = te.category_id
+left join public.groups g on g.id = te.group_id;
+
+create view public.v_squads with (security_invoker = on) as
+select
+  se.id, se.team_entry_id, se.player_id, se.jersey_no, se.is_captain,
+  p.full_name, p.position, p.photo_url, p.dob,
+  te.team_id, te.category_id
+from public.squad_entries se
+join public.players p on p.id = se.player_id
+join public.team_entries te on te.id = se.team_entry_id;
+
+-- Group standings, computed from finished group-stage matches.
+-- Ranking: points, goal difference, goals scored, then name.
+create view public.v_standings with (security_invoker = on) as
+with results as (
+  select home_entry_id as entry_id, home_score as gf, away_score as ga
+  from public.matches
+  where stage = 'group' and status = 'finished' and home_entry_id is not null and away_entry_id is not null
+  union all
+  select away_entry_id, away_score, home_score
+  from public.matches
+  where stage = 'group' and status = 'finished' and home_entry_id is not null and away_entry_id is not null
+),
+agg as (
+  select
+    te.id as entry_id, te.team_id, te.category_id, te.group_id,
+    count(r.entry_id)::int                        as played,
+    (count(*) filter (where r.gf > r.ga))::int    as won,
+    (count(*) filter (where r.gf = r.ga))::int    as drawn,
+    (count(*) filter (where r.gf < r.ga))::int    as lost,
+    coalesce(sum(r.gf), 0)::int                   as goals_for,
+    coalesce(sum(r.ga), 0)::int                   as goals_against
+  from public.team_entries te
+  left join results r on r.entry_id = te.id
+  group by te.id
+)
+select
+  a.*,
+  (a.goals_for - a.goals_against) as goal_diff,
+  (a.won * 3 + a.drawn)           as points,
+  t.name, t.short_name, t.logo_url,
+  g.code as group_code, g.name as group_name,
+  row_number() over (partition by a.category_id, a.group_id
+    order by (a.won * 3 + a.drawn) desc, (a.goals_for - a.goals_against) desc, a.goals_for desc, t.name)::int as position,
+  row_number() over (partition by a.category_id
+    order by (a.won * 3 + a.drawn) desc, (a.goals_for - a.goals_against) desc, a.goals_for desc, t.name)::int as overall_position
+from agg a
+join public.teams t on t.id = a.team_id
+left join public.groups g on g.id = a.group_id;
+
+create view public.v_top_scorers with (security_invoker = on) as
+select
+  m.category_id, e.player_id, e.team_entry_id,
+  p.full_name, p.photo_url, t.id as team_id, t.name as team_name, t.logo_url,
+  (count(*) filter (where e.type in ('goal','penalty_goal')))::int as goals,
+  (count(*) filter (where e.type = 'penalty_goal'))::int           as penalties
+from public.match_events e
+join public.matches m on m.id = e.match_id
+join public.players p on p.id = e.player_id
+join public.team_entries te on te.id = e.team_entry_id
+join public.teams t on t.id = te.team_id
+where e.type in ('goal','penalty_goal')
+group by m.category_id, e.player_id, e.team_entry_id, p.full_name, p.photo_url, t.id, t.name, t.logo_url;
+
+create view public.v_top_assists with (security_invoker = on) as
+select
+  m.category_id, e.assist_player_id as player_id, e.team_entry_id,
+  p.full_name, p.photo_url, t.id as team_id, t.name as team_name, t.logo_url,
+  count(*)::int as assists
+from public.match_events e
+join public.matches m on m.id = e.match_id
+join public.players p on p.id = e.assist_player_id
+join public.team_entries te on te.id = e.team_entry_id
+join public.teams t on t.id = te.team_id
+where e.type in ('goal','penalty_goal') and e.assist_player_id is not null
+group by m.category_id, e.assist_player_id, e.team_entry_id, p.full_name, p.photo_url, t.id, t.name, t.logo_url;
+
+create view public.v_discipline with (security_invoker = on) as
+select
+  m.category_id, e.player_id, e.team_entry_id,
+  p.full_name, p.photo_url, t.id as team_id, t.name as team_name, t.logo_url,
+  (count(*) filter (where e.type = 'yellow'))::int as yellows,
+  (count(*) filter (where e.type = 'red'))::int    as reds
+from public.match_events e
+join public.matches m on m.id = e.match_id
+join public.players p on p.id = e.player_id
+join public.team_entries te on te.id = e.team_entry_id
+join public.teams t on t.id = te.team_id
+where e.type in ('yellow','red')
+group by m.category_id, e.player_id, e.team_entry_id, p.full_name, p.photo_url, t.id, t.name, t.logo_url;
+
+-- Rest-time check: each team's next match on the same day.
+create view public.v_team_schedule_gaps with (security_invoker = on) as
+with tm as (
+  select id as match_id, planned_kickoff_at, home_entry_id as entry_id from public.matches
+  where home_entry_id is not null and status not in ('finished','postponed')
+  union all
+  select id, planned_kickoff_at, away_entry_id from public.matches
+  where away_entry_id is not null and status not in ('finished','postponed')
+),
+ordered as (
+  select tm.*,
+    lead(match_id) over w as next_match_id,
+    lead(planned_kickoff_at) over w as next_kickoff_at
+  from tm window w as (partition by entry_id order by planned_kickoff_at)
+)
+select
+  o.entry_id, t.name as team_name, te.category_id,
+  o.match_id, o.planned_kickoff_at, o.next_match_id, o.next_kickoff_at,
+  (extract(epoch from (o.next_kickoff_at - o.planned_kickoff_at)) / 60)::int as gap_minutes,
+  (select count(*) from public.matches x
+    where x.planned_kickoff_at > o.planned_kickoff_at and x.planned_kickoff_at < o.next_kickoff_at
+      and x.status <> 'postponed')::int as matches_between
+from ordered o
+join public.team_entries te on te.id = o.entry_id
+join public.teams t on t.id = te.team_id
+where o.next_match_id is not null
+  and (o.next_kickoff_at at time zone public.tournament_tz())::date
+    = (o.planned_kickoff_at at time zone public.tournament_tz())::date;
+
+-- Option lists for admin dropdowns
+create view public.v_category_options with (security_invoker = on) as
+select c.id, c.name || ' (' || e.name || ')' as label, c.edition_id
+from public.categories c join public.editions e on e.id = c.edition_id;
+
+create view public.v_group_options with (security_invoker = on) as
+select g.id, c.name || ', Group ' || g.code as label, g.category_id
+from public.groups g join public.categories c on c.id = g.category_id;
+
+create view public.v_entry_options with (security_invoker = on) as
+select te.id, t.name || ' (' || coalesce(c.short_name, c.name) || ')' as label, te.category_id
+from public.team_entries te
+join public.teams t on t.id = te.team_id
+join public.categories c on c.id = te.category_id;
+
+create view public.v_match_options with (security_invoker = on) as
+select vm.id,
+  to_char(vm.planned_kickoff_at at time zone public.tournament_tz(), 'DD Mon HH24:MI') || '  ' ||
+  vm.home_name || ' v ' || vm.away_name || ' (' || coalesce(vm.category_short, vm.category_name) || ')' as label,
+  vm.category_id, vm.planned_kickoff_at
+from public.v_matches vm;
+
+-- ---------------------------------------------------------------------
+-- Admin functions (called from the admin panel)
+-- ---------------------------------------------------------------------
+
+-- Push every not-yet-started match on the same day, from a given match onward.
+create or replace function public.shift_schedule(p_from_match uuid, p_minutes int) returns int
+language plpgsql security definer set search_path = public as $$
+declare v_from timestamptz; v_count int;
+begin
+  if not public.is_admin() then raise exception 'Only admins can change the schedule.'; end if;
+  select planned_kickoff_at into v_from from public.matches where id = p_from_match;
+  if v_from is null then raise exception 'Match not found.'; end if;
+
+  update public.matches set
+    original_kickoff_at = coalesce(original_kickoff_at, planned_kickoff_at),
+    planned_kickoff_at  = planned_kickoff_at + make_interval(mins => p_minutes)
+  where status in ('scheduled','delayed')
+    and planned_kickoff_at >= v_from
+    and (planned_kickoff_at at time zone public.tournament_tz())::date
+      = (v_from at time zone public.tournament_tz())::date;
+  get diagnostics v_count = row_count;
+  return v_count;
+end $$;
+
+create or replace function public.match_winner(p_match uuid, p_loser boolean default false) returns uuid
+language plpgsql stable as $$
+declare m public.matches%rowtype; w uuid; l uuid;
+begin
+  select * into m from public.matches where id = p_match;
+  if not found or m.status <> 'finished' then return null; end if;
+  if m.home_score > m.away_score then w := m.home_entry_id; l := m.away_entry_id;
+  elsif m.away_score > m.home_score then w := m.away_entry_id; l := m.home_entry_id;
+  elsif coalesce(m.home_penalties, 0) > coalesce(m.away_penalties, 0) then w := m.home_entry_id; l := m.away_entry_id;
+  elsif coalesce(m.away_penalties, 0) > coalesce(m.home_penalties, 0) then w := m.away_entry_id; l := m.home_entry_id;
+  else return null;
+  end if;
+  return case when p_loser then l else w end;
+end $$;
+
+-- Turn a placeholder into a team entry, or null if it can't be decided yet.
+--   "A1"    -> 1st in Group A (only once all of Group A's matches are finished)
+--   "P2"    -> 2nd in the whole category (league format)
+--   "W:SF1" -> winner of the match with code SF1;  "L:SF1" -> its loser
+create or replace function public.resolve_slot(p_category uuid, p_placeholder text) returns uuid
+language plpgsql stable as $$
+declare v_code text; v_pos int; v_group uuid; v_match uuid;
+begin
+  if p_placeholder is null then return null; end if;
+  p_placeholder := upper(trim(p_placeholder));
+
+  if p_placeholder ~ '^[WL]:.+$' then
+    select id into v_match from public.matches
+    where category_id = p_category and upper(code) = substring(p_placeholder from 3);
+    if v_match is null then return null; end if;
+    return public.match_winner(v_match, left(p_placeholder, 1) = 'L');
+  end if;
+
+  if p_placeholder ~ '^P[0-9]+$' then
+    v_pos := substring(p_placeholder from 2)::int;
+    if exists (select 1 from public.matches where category_id = p_category and stage = 'group'
+               and status not in ('finished','postponed')) then return null; end if;
+    return (select entry_id from public.v_standings where category_id = p_category and overall_position = v_pos);
+  end if;
+
+  if p_placeholder ~ '^[A-Z]+[0-9]+$' then
+    v_code := substring(p_placeholder from '^[A-Z]+');
+    v_pos  := substring(p_placeholder from '[0-9]+$')::int;
+    select id into v_group from public.groups where category_id = p_category and upper(code) = v_code;
+    if v_group is null then return null; end if;
+    if exists (select 1 from public.matches where group_id = v_group and stage = 'group'
+               and status not in ('finished','postponed')) then return null; end if;
+    return (select entry_id from public.v_standings where group_id = v_group and position = v_pos);
+  end if;
+
+  return null;
+end $$;
+
+-- Fill in knockout matches whose teams can now be decided. Returns how many slots were filled.
+create or replace function public.resolve_placeholders(p_category uuid) returns int
+language plpgsql security definer set search_path = public as $$
+declare r record; v_entry uuid; v_count int := 0;
+begin
+  if not public.is_admin() then raise exception 'Only admins can update the bracket.'; end if;
+  for r in select * from public.matches
+           where category_id = p_category and stage <> 'group' and status in ('scheduled','delayed')
+           order by planned_kickoff_at loop
+    if r.home_entry_id is null and r.home_placeholder is not null then
+      v_entry := public.resolve_slot(p_category, r.home_placeholder);
+      if v_entry is not null then
+        update public.matches set home_entry_id = v_entry where id = r.id;
+        v_count := v_count + 1;
+      end if;
+    end if;
+    if r.away_entry_id is null and r.away_placeholder is not null then
+      v_entry := public.resolve_slot(p_category, r.away_placeholder);
+      if v_entry is not null then
+        update public.matches set away_entry_id = v_entry where id = r.id;
+        v_count := v_count + 1;
+      end if;
+    end if;
+  end loop;
+  return v_count;
+end $$;
+
+revoke execute on function public.recompute_match_score(uuid) from public, anon, authenticated;
+revoke execute on function public.shift_schedule(uuid, int) from public, anon;
+revoke execute on function public.resolve_placeholders(uuid) from public, anon;
+
+-- ---------------------------------------------------------------------
+-- Row Level Security: everyone can read, only admins can write.
+-- ---------------------------------------------------------------------
+do $$
+declare t text;
+begin
+  foreach t in array array['editions','categories','groups','teams','players','team_entries',
+                           'squad_entries','matches','match_events','news_photos','awards'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('create policy "Public read" on public.%I for select using (true)', t);
+    execute format('create policy "Admin insert" on public.%I for insert to authenticated with check (public.is_admin())', t);
+    execute format('create policy "Admin update" on public.%I for update to authenticated using (public.is_admin()) with check (public.is_admin())', t);
+    execute format('create policy "Admin delete" on public.%I for delete to authenticated using (public.is_admin())', t);
+  end loop;
+end $$;
+
+alter table public.news enable row level security;
+create policy "Public read published" on public.news for select using (is_published or public.is_admin());
+create policy "Admin insert" on public.news for insert to authenticated with check (public.is_admin());
+create policy "Admin update" on public.news for update to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy "Admin delete" on public.news for delete to authenticated using (public.is_admin());
+
+alter table public.admins enable row level security;
+create policy "Admins can see themselves" on public.admins for select to authenticated using (user_id = auth.uid());
+
+-- ---------------------------------------------------------------------
+-- API privileges. New Supabase projects no longer grant these automatically,
+-- so without them every request fails with "permission denied for table".
+-- Row Level Security above still decides which rows each role can touch.
+-- ---------------------------------------------------------------------
+grant usage on schema public to anon, authenticated;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['editions','categories','groups','teams','players','team_entries',
+                           'squad_entries','matches','match_events','news','news_photos','awards'] loop
+    execute format('grant select on public.%I to anon, authenticated', t);
+    execute format('grant insert, update, delete on public.%I to authenticated', t);
+  end loop;
+  for t in select viewname from pg_views where schemaname = 'public' and viewname like 'v\_%' loop
+    execute format('grant select on public.%I to anon, authenticated', t);
+  end loop;
+end $$;
+
+grant select on public.admins to authenticated;
+
+grant execute on function public.is_admin(), public.tournament_tz() to anon, authenticated;
+grant execute on function public.shift_schedule(uuid, int), public.resolve_placeholders(uuid),
+  public.match_winner(uuid, boolean), public.resolve_slot(uuid, text) to authenticated;
+
+-- ---------------------------------------------------------------------
+-- Realtime: push live score changes to browsers
+-- ---------------------------------------------------------------------
+alter table public.match_events replica identity full;
+alter publication supabase_realtime add table public.matches, public.match_events;
+
+-- ---------------------------------------------------------------------
+-- Storage bucket for logos, player photos and news photos
+-- ---------------------------------------------------------------------
+-- Uploads are capped at 500 KB and images only, to stay inside the free plan's storage.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('media', 'media', true, 512000, array['image/jpeg','image/png','image/webp','image/gif','image/svg+xml'])
+on conflict (id) do update set file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+create policy "Admin upload media" on storage.objects for insert to authenticated
+  with check (bucket_id = 'media' and public.is_admin());
+create policy "Admin update media" on storage.objects for update to authenticated
+  using (bucket_id = 'media' and public.is_admin());
+create policy "Admin delete media" on storage.objects for delete to authenticated
+  using (bucket_id = 'media' and public.is_admin());

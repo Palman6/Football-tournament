@@ -1,0 +1,77 @@
+// All times are shown in the tournament's time zone, whatever the visitor's device says.
+export const TZ = "Asia/Thimphu";
+export const TZ_OFFSET = "+06:00"; // Bhutan has no daylight saving time
+
+const timeFmt = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit", hour12: true });
+const dayFmt = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "short", day: "numeric", month: "short" });
+const longDayFmt = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "long", day: "numeric", month: "long" });
+const dateFmt = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, day: "numeric", month: "short", year: "numeric" });
+const isoDayFmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
+
+export const fmtTime = (iso: string) => timeFmt.format(new Date(iso));
+export const fmtDay = (iso: string) => dayFmt.format(new Date(iso));
+export const fmtLongDay = (iso: string) => longDayFmt.format(new Date(iso));
+export const fmtDate = (iso: string) => dateFmt.format(new Date(iso));
+
+/** YYYY-MM-DD in tournament time */
+export const localDay = (d: Date | string = new Date()) => isoDayFmt.format(typeof d === "string" ? new Date(d) : d);
+
+/** "2027-03-14" (a match_day) -> "Sun 14 Mar" */
+export const fmtMatchDay = (day: string) => dayFmt.format(new Date(`${day}T12:00:00${TZ_OFFSET}`));
+
+/** ISO timestamp -> value for <input type="datetime-local"> in tournament time */
+export function toLocalInput(iso: string | null | undefined) {
+  if (!iso) return "";
+  const d = new Date(new Date(iso).getTime() + 6 * 60 * 60 * 1000);
+  return d.toISOString().slice(0, 16);
+}
+
+/** <input type="datetime-local"> value -> ISO timestamp */
+export function fromLocalInput(value: string) {
+  return value ? new Date(`${value}:00${TZ_OFFSET}`).toISOString() : null;
+}
+
+export function ageOn(dob: string | null, on: Date = new Date()) {
+  if (!dob) return null;
+  const b = new Date(dob);
+  let age = on.getFullYear() - b.getFullYear();
+  const m = on.getMonth() - b.getMonth();
+  if (m < 0 || (m === 0 && on.getDate() < b.getDate())) age--;
+  return age;
+}
+
+/** Playing time of a match, e.g. "40 min (2 × 20)". */
+export const matchLength = (m: { half_length_minutes: number }) =>
+  `${m.half_length_minutes * 2} min (2 × ${m.half_length_minutes})`;
+
+export function relativeMinutes(iso: string, now = Date.now()) {
+  const mins = Math.round((new Date(iso).getTime() - now) / 60000);
+  if (mins <= 0) return "due now";
+  if (mins < 60) return `in ${mins} min`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m ? `in ${h} h ${m} min` : `in ${h} h`;
+}
+
+export const STAGE_LABEL: Record<string, string> = {
+  group: "Group stage",
+  round_of_16: "Round of 16",
+  quarter_final: "Quarter-final",
+  semi_final: "Semi-final",
+  third_place: "Third place",
+  final: "Final",
+};
+
+export const POSITION_LABEL: Record<string, string> = {
+  GK: "Goalkeeper",
+  DF: "Defender",
+  MF: "Midfielder",
+  FW: "Forward",
+};
+
+export const NEWS_TYPES: Record<string, string> = {
+  announcement: "Announcements",
+  match_report: "Match reports",
+  result: "Results",
+  team_news: "Team news",
+};
