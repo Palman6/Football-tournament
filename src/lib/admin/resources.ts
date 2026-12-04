@@ -42,6 +42,8 @@ export interface Resource {
   orderBy: { column: string; ascending?: boolean }[];
   fields: Field[];
   listColumns: string[];
+  /** Show the list as preview cards instead of a table. Each value names the field that fills that part of a card. */
+  cards?: { image: string; title: string; summary: string; badge: string; date: string; published: string };
   /** Rows where this checkbox column is ticked stand out in the list, with the badge next to the first column. */
   highlight?: { column: string; badge: string };
   /** A ref field to offer as a filter above the list. */
@@ -233,6 +235,7 @@ export const RESOURCES: Record<string, Resource> = {
       { name: "published_at", label: "Publish date", type: "datetime" },
     ],
     listColumns: ["title", "type", "published_at", "is_published"],
+    cards: { image: "cover_url", title: "title", summary: "summary", badge: "type", date: "published_at", published: "is_published" },
   },
   awards: {
     key: "awards",
@@ -257,6 +260,7 @@ export const ADMIN_NAV = [
   { href: "/admin", label: "Dashboard" },
   { href: "/admin/schedule", label: "Schedule" },
   { href: "/admin/matches", label: "Matches" },
+  { href: "/admin/standings", label: "Standings" },
   { href: "/admin/teams", label: "Teams" },
   { href: "/admin/players", label: "Players" },
   { href: "/admin/news", label: "News" },

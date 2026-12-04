@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { selectedEdition } from "@/lib/edition";
 import { fmtMatchDay, fmtTime, localDay, STAGE_LABEL } from "@/lib/format";
 import type { Category, MatchView } from "@/lib/types";
+import { MatchTitle } from "./MatchTitle";
 
 type Gap = { entry_id: string; team_name: string; match_id: string; next_match_id: string; gap_minutes: number; matches_between: number };
 
@@ -143,9 +144,7 @@ export function ScheduleManager() {
                   {moved && <span className="block text-xs text-muted line-through">{fmtTime(m.original_kickoff_at!)}</span>}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">
-                    {m.home_name} <span className="font-display tabular">{m.status === "scheduled" || m.status === "delayed" ? "v" : `${m.home_score}–${m.away_score}`}</span> {m.away_name}
-                  </span>
+                  <span className="block font-medium"><MatchTitle m={m} /></span>
                   <span className="flex items-center gap-2 text-xs text-muted">
                     <span className="h-2 w-2 rounded-sm" style={{ background: m.badge_color }} aria-hidden />
                     {m.category_short ?? m.category_name}, {m.stage === "group" ? (m.group_name ?? "Group") : (m.code ? `${m.code}, ` : "") + STAGE_LABEL[m.stage]}

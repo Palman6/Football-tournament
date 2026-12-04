@@ -31,7 +31,6 @@ export function TeamDetail({ teamId }: { teamId: string }) {
   const [categories, setCategories] = useState<Option[]>([]);
   const [groups, setGroups] = useState<Option[]>([]);
   const [players, setPlayers] = useState<Player[]>([]);
-  const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Team | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -163,7 +162,6 @@ export function TeamDetail({ teamId }: { teamId: string }) {
         </div>
       </header>
 
-      {error && <p role="alert" className="rounded-lg border border-card-red px-4 py-3 text-sm text-card-red">{error}</p>}
 
       {entries.length === 0 && (
         <p className="rounded-lg border border-saffron px-4 py-3 text-sm">

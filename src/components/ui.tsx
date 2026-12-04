@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 /** The look every table shares, on the public site and in the admin: a rounded card with a coloured heading row. */
-export const TABLE_BOX = "overflow-x-auto rounded-xl border border-line bg-surface shadow-sm";
+export const TABLE_BOX = "relative overflow-x-auto rounded-xl border border-line bg-surface shadow-sm";
 export const TABLE_HEAD = "bg-pitch text-xs uppercase tracking-wide text-pitch-ink";
 /** Every second row is tinted, so a long row is easy to follow across. */
 export const TABLE_STRIPE = "even:bg-paper";

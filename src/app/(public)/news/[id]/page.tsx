@@ -1,3 +1,4 @@
+import { cache } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
@@ -7,11 +8,12 @@ import type { NewsItem } from "@/lib/types";
 
 type Photo = { id: string; url: string; caption: string | null };
 
-async function getNews(id: string) {
+// Asked for twice per page view (browser tab title, then the page), fetched once.
+const getNews = cache(async (id: string) => {
   const supabase = await createClient();
   const { data } = await supabase.from("news").select("*").eq("id", id).maybeSingle();
   return data as NewsItem | null;
-}
+});
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const n = await getNews((await params).id);

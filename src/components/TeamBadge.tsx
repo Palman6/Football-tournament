@@ -11,7 +11,7 @@ export function TeamBadge({
   size?: keyof typeof SIZES;
 }) {
   const cls = `${SIZES[size]} shrink-0 rounded-full`;
-  if (logo) return <img src={logo} alt="" className={`${cls} object-contain bg-white`} />;
+  if (logo) return <img src={logo} alt="" loading="lazy" decoding="async" className={`${cls} object-contain bg-white`} />;
   const initials = name
     .split(/\s+/)
     .filter((w) => /^[A-Za-z0-9]/.test(w))

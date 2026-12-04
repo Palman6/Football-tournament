@@ -1,3 +1,4 @@
+import { cache } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
@@ -11,11 +12,12 @@ import { Empty, SectionHeading } from "@/components/ui";
 
 type Team = { id: string; name: string; short_name: string | null; logo_url: string | null; home_town: string | null; founded: number | null; bio: string | null };
 
-async function getTeam(id: string) {
+// Asked for twice per page view (browser tab title, then the page), fetched once.
+const getTeam = cache(async (id: string) => {
   const supabase = await createClient();
   const { data } = await supabase.from("teams").select("*").eq("id", id).maybeSingle();
   return data as Team | null;
-}
+});
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const t = await getTeam((await params).id);

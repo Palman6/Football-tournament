@@ -17,9 +17,9 @@ export default async function PublicLayout({ children }: { children: React.React
   return (
     <>
       <Backdrop image={edition?.background_url} />
-      <header className="border-b-[3px] border-saffron bg-gradient-to-r from-pitch-deep via-pitch to-pitch-deep text-pitch-ink shadow-sm">
+      <header className="sticky top-0 z-30 border-b-[3px] border-saffron bg-gradient-to-r from-pitch-deep via-pitch to-pitch-deep text-pitch-ink shadow-sm">
         <div className="px-4 sm:px-6 lg:px-10">
-          <div className="flex items-center justify-between gap-4 pb-2 pt-4">
+          <div className="flex items-center justify-between gap-4 pb-3 pt-3 sm:pb-2 sm:pt-4">
             <Link href="/" className="flex min-w-0 items-center gap-3">
               {edition?.logo_url ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -30,7 +30,8 @@ export default async function PublicLayout({ children }: { children: React.React
                 </span>
               )}
               <span className="min-w-0">
-                <span className="block truncate font-display text-2xl font-bold leading-tight sm:text-3xl">{title}</span>
+                {/* On a phone a long name wraps onto a second line instead of being cut short. */}
+                <span className="line-clamp-3 font-display text-xl font-bold leading-[1.1] sm:line-clamp-none sm:block sm:truncate sm:text-3xl sm:leading-tight">{title}</span>
                 {edition && (
                   <span className="block truncate text-sm text-pitch-ink/70">
                     {[edition.venue, edition.start_date && fmtDate(edition.start_date)].filter(Boolean).join(", ")}
@@ -42,13 +43,13 @@ export default async function PublicLayout({ children }: { children: React.React
               href={user ? "/admin" : "/admin/login"}
               className="shrink-0 whitespace-nowrap rounded-full border border-pitch-ink/50 px-4 py-1.5 text-sm font-semibold hover:bg-pitch-ink hover:text-pitch-deep"
             >
-              {user ? "Admin" : "Sign in"}
+              {user ? "Admin" : "Login"}
             </Link>
           </div>
           <PublicNav />
         </div>
       </header>
-      <main className="px-4 pb-16 pt-6 sm:px-6 lg:px-10">{children}</main>
+      <main className="px-4 pb-28 pt-6 sm:px-6 sm:pb-16 lg:px-10">{children}</main>
     </>
   );
 }

@@ -10,6 +10,7 @@ import { LiveRefresher } from "@/components/LiveRefresher";
 import { TeamBadge } from "@/components/TeamBadge";
 import { CategoryBadge } from "@/components/CategoryBadge";
 import { Empty, SectionHeading } from "@/components/ui";
+import { GetInTouch } from "@/components/GetInTouch";
 
 export default async function HomePage() {
   const { edition } = await getContext();
@@ -99,7 +100,7 @@ export default async function HomePage() {
               <Link key={n.id} href={`/news/${n.id}`} className="group block">
                 {n.cover_url ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={n.cover_url} alt="" className="mb-3 aspect-[16/10] w-full rounded-lg object-cover" />
+                  <img src={n.cover_url} alt="" loading="lazy" decoding="async" className="mb-3 aspect-[16/10] w-full rounded-lg object-cover" />
                 ) : (
                   <div className="mb-3 h-1.5 w-12 rounded-full bg-saffron" aria-hidden />
                 )}
@@ -113,6 +114,7 @@ export default async function HomePage() {
           <Empty title="No news yet" />
         )}
       </section>
+      <GetInTouch />
     </div>
   );
 }

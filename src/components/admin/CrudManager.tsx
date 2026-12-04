@@ -12,9 +12,12 @@ import { ImageField, removeMedia } from "./ImageField";
 import { useConfirm } from "./ConfirmDialog";
 import { FilterPills } from "./FilterPills";
 import { TABLE_BOX, TABLE_HEAD, TABLE_STRIPE } from "@/components/ui";
+import { TeamBadge } from "@/components/TeamBadge";
 
 type Row = Record<string, unknown> & { id: string };
 type Option = { id: string; label: string; parent?: string | null };
+/** A team entered in a category, with the group it is in now (groups form only). */
+type Entry = { id: string; name: string; logo_url: string | null; category_id: string; group_id: string | null; group_code: string | null };
 
 /** Tables and views whose rows belong to a category, and so to one edition. */
 const SCOPED_BY_CATEGORY = ["groups", "matches", "awards", "v_group_options", "v_entry_options", "v_match_options", "v_squads", "v_entries"];
@@ -58,6 +61,9 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
   const [categoryColors, setCategoryColors] = useState<Record<string, string>>({});
   // How many rows are linked to nothing (resources with editionLink only).
   const [unlinkedCount, setUnlinkedCount] = useState(0);
+  // Groups form only: the edition's teams, and the ones ticked for the group being edited.
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   // Counts list requests, so a slow answer to an earlier one can't replace a newer list.
   const loadSeq = useRef(0);
 
@@ -89,6 +95,13 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
     setOptions(Object.fromEntries(entries));
   }, [refFields, supabase, scope]);
 
+  const loadEntries = useCallback(async () => {
+    if (res.key !== "groups") return;
+    const { data } = await supabase.from("v_entries").select("id,name,logo_url,category_id,group_id,group_code")
+      .in("category_id", scope?.categoryFilter ?? [NO_ID]).order("name").limit(1000);
+    setEntries((data as unknown as Entry[]) ?? []);
+  }, [res, supabase, scope]);
+
   const loadRows = useCallback(async () => {
     const seq = ++loadSeq.current;
     setLoading(true);
@@ -117,6 +130,7 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
   useEffect(() => { selectedEdition(supabase).then(setScope); }, [supabase]);
   useEffect(() => { if (scope !== undefined) loadOptions(); }, [loadOptions, scope]);
   useEffect(() => { if (scope !== undefined) loadRows(); }, [loadRows, scope]);
+  useEffect(() => { if (scope !== undefined) loadEntries(); }, [loadEntries, scope]);
   useEffect(() => {
     supabase.from("categories").select("id,badge_color")
       .then(({ data }) => setCategoryColors(Object.fromEntries(((data ?? []) as { id: string; badge_color: string }[]).map((c) => [c.id, c.badge_color]))));
@@ -160,8 +174,26 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
       if (f.defaultCurrentEdition && currentEdition) values[f.name] = currentEdition;
     });
     if (res.filter && filter) values[res.filter] = filter;
+    openForm(values);
+  }
+
+  function openForm(values: Record<string, unknown>) {
     setFormError(null);
+    setPicked(new Set(values.id ? entries.filter((e) => e.group_id === values.id).map((e) => e.id) : []));
     setEditing(values);
+  }
+
+  /** Puts the ticked teams in the group and takes the unticked ones out of it. */
+  async function saveGroupTeams(groupId: string, categoryId: unknown) {
+    const ticked = (e: Entry) => picked.has(e.id) && e.category_id === categoryId;
+    const add = entries.filter((e) => ticked(e) && e.group_id !== groupId).map((e) => e.id);
+    const drop = entries.filter((e) => e.group_id === groupId && !ticked(e)).map((e) => e.id);
+    for (const [ids, value] of [[add, groupId], [drop, null]] as const) {
+      if (!ids.length) continue;
+      const { error } = await supabase.from("team_entries").update({ group_id: value }).in("id", ids);
+      if (error) return error;
+    }
+    return null;
   }
 
   async function save(e: React.FormEvent) {
@@ -197,15 +229,34 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
     // with the message that says how to update the database.
     const body = { ...payload };
     let error: { message?: string; code?: string } | null;
+    let savedId = editing.id as string | undefined;
     for (;;) {
-      ({ error } = creating
-        ? await supabase.from(res.table).insert(body)
-        : await supabase.from(res.table).update(body).eq("id", editing.id as string));
+      if (creating && res.key === "groups") {
+        // The new group's id is needed to put its teams in it.
+        const made = await supabase.from(res.table).insert(body).select("id").single();
+        error = made.error;
+        savedId = (made.data as { id: string } | null)?.id;
+      } else {
+        ({ error } = creating
+          ? await supabase.from(res.table).insert(body)
+          : await supabase.from(res.table).update(body).eq("id", editing.id as string));
+      }
       const missing = error?.code === "PGRST204" ? /'([^']+)' column/.exec(error.message ?? "")?.[1] : undefined;
       if (!missing || body[missing] !== null) break;
       delete body[missing];
     }
     if (error && previousCurrent.length) await supabase.from("editions").update({ is_current: true }).in("id", previousCurrent);
+    if (!error && res.key === "groups" && savedId) {
+      const teamsError = await saveGroupTeams(savedId, payload.category_id);
+      if (teamsError) {
+        // The group itself is saved, so the form now edits it: saving again only retries the teams.
+        setSaving(false);
+        setEditing({ ...editing, id: savedId });
+        loadRows();
+        loadEntries();
+        return setFormError(`The group was saved, but its teams were not. ${errorText(teamsError)}`);
+      }
+    }
     setSaving(false);
     if (error) return setFormError(errorText(error));
     // The header shows the edition's name, logo and background, so redraw it.
@@ -218,6 +269,7 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
     if (creating && res.editionLink && filter !== UNLINKED) setFilter(UNLINKED);
     else loadRows();
     loadOptions();
+    loadEntries();
   }
 
   async function remove() {
@@ -232,6 +284,7 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
     setEditing(null);
     loadRows();
     loadOptions();
+    loadEntries();
   }
 
   const set = (name: string, value: unknown) =>
@@ -340,6 +393,49 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
       </div>
 
       {/* On a phone the table keeps a readable width and scrolls sideways inside its box, rather than squeezing every column. */}
+      {res.cards ? (
+        loading ? (
+          <p className="rounded-xl border border-line bg-surface px-3 py-6 text-center text-sm text-muted">Loading…</p>
+        ) : visible.length === 0 ? (
+          <p className="rounded-xl border border-line bg-surface px-3 py-8 text-center text-sm text-muted">
+            {rows.length ? "Nothing matches your search." : <>Nothing here yet. Use &ldquo;Add {res.singular}&rdquo; to create one.</>}
+          </p>
+        ) : (
+          <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {visible.map((r) => {
+              const k = res.cards!;
+              const published = !!r[k.published];
+              return (
+                <li key={r.id}>
+                  <button type="button" onClick={() => openForm({ ...r })}
+                    className={`flex h-full w-full flex-col overflow-hidden rounded-xl border border-line bg-surface text-left shadow-sm transition-shadow hover:shadow-md ${published ? "" : "opacity-70"}`}>
+                    {r[k.image] ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={String(r[k.image])} alt="" loading="lazy" decoding="async" className="aspect-[16/9] w-full object-cover" />
+                    ) : (
+                      <span aria-hidden className="flex aspect-[16/9] w-full items-center justify-center bg-pitch text-sm font-medium text-pitch-ink/70">No cover photo</span>
+                    )}
+                    <span className="flex flex-1 flex-col gap-2 p-4">
+                      <span className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="rounded-full bg-pitch/10 px-2.5 py-0.5 font-semibold text-pitch dark:bg-saffron/15 dark:text-saffron">{labelFor(fieldsByName[k.badge]!, r[k.badge], r)}</span>
+                        {published
+                          ? <span className="rounded-full bg-win px-2.5 py-0.5 font-semibold text-paper">✓ Published</span>
+                          : <span className="rounded-full border border-line px-2.5 py-0.5 font-semibold text-muted">Draft, hidden from the site</span>}
+                      </span>
+                      <span className="font-display text-xl font-semibold leading-snug">{String(r[k.title] ?? "")}</span>
+                      {r[k.summary] ? <span className="line-clamp-3 text-sm text-muted">{String(r[k.summary])}</span> : null}
+                      <span className="mt-auto flex items-center justify-between pt-1 text-xs text-muted">
+                        <span>{labelFor(fieldsByName[k.date]!, r[k.date], r)}</span>
+                        <span className="font-medium text-pitch dark:text-saffron">Edit</span>
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )
+      ) : (
       <div className={TABLE_BOX}>
         <table className="w-full min-w-[38rem] text-sm">
           <thead>
@@ -364,7 +460,7 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
             ) : visible.map((r) => {
               const highlighted = !!res.highlight && !!r[res.highlight.column];
               return (
-              <tr key={r.id} className={`cursor-pointer hover:bg-pitch/10 dark:hover:bg-pitch/40 ${highlighted ? "bg-win/10 shadow-[inset_4px_0_0_var(--win)]" : TABLE_STRIPE}`} onClick={() => { setFormError(null); setEditing({ ...r }); }}>
+              <tr key={r.id} className={`cursor-pointer hover:bg-pitch/10 dark:hover:bg-pitch/40 ${highlighted ? "bg-win/10 shadow-[inset_4px_0_0_var(--win)]" : TABLE_STRIPE}`} onClick={() => openForm({ ...r })}>
                 {res.listColumns.map((c) => {
                   if (computed[c]) return <td key={c} className="px-3 py-2.5">{computed[c].text(r)}</td>;
                   const f = fieldsByName[c]!;
@@ -408,6 +504,7 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
           </tbody>
         </table>
       </div>
+      )}
       <p className="mt-2 text-xs text-muted">{visible.length} shown</p>
 
       {editing && (
@@ -441,6 +538,41 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
                   </div>
                 );
               })}
+              {res.key === "groups" && (() => {
+                const inCategory = entries.filter((e) => e.category_id === editing.category_id);
+                const count = inCategory.filter((e) => picked.has(e.id)).length;
+                return (
+                  <fieldset>
+                    <legend className="mb-1 flex w-full items-baseline justify-between text-sm font-medium">
+                      Teams in this group
+                      {inCategory.length > 0 && <span className="text-xs font-normal text-muted">{count} of {inCategory.length} chosen</span>}
+                    </legend>
+                    {!editing.category_id ? <p className="text-sm text-muted">Choose a category first.</p>
+                      : !inCategory.length ? <p className="text-sm text-muted">This category has no teams yet. Add them on the Teams page, then come back.</p>
+                      : (
+                        <>
+                          <ul className="divide-y divide-line overflow-hidden rounded-md border border-line bg-surface">
+                            {inCategory.map((e) => {
+                              const elsewhere = e.group_id && e.group_id !== editing.id;
+                              return (
+                                <li key={e.id}>
+                                  <label className="flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 hover:bg-pitch/10 dark:hover:bg-pitch/40">
+                                    <input type="checkbox" className="h-4 w-4 accent-[var(--pitch)]" checked={picked.has(e.id)}
+                                      onChange={(ev) => setPicked((prev) => { const next = new Set(prev); if (ev.target.checked) next.add(e.id); else next.delete(e.id); return next; })} />
+                                    <TeamBadge name={e.name} logo={e.logo_url} size="sm" />
+                                    <span className="min-w-0 flex-1 truncate text-sm">{e.name}</span>
+                                    <span className="shrink-0 text-xs text-muted">{elsewhere ? `now in ${e.group_code}` : e.group_id ? "" : "no group"}</span>
+                                  </label>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                          <p className="mt-1 text-xs text-muted">Ticking a team that is in another group moves it here. Unticking one leaves it with no group.</p>
+                        </>
+                      )}
+                  </fieldset>
+                );
+              })()}
             </div>
             <div className="border-t border-line px-5 py-4">
               {formError && <p role="alert" className="mb-3 rounded-md border border-card-red px-3 py-2 text-sm text-card-red">{formError}</p>}

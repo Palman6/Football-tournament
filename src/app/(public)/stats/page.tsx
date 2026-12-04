@@ -125,7 +125,7 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
                 <div key={a.id} className="flex items-center gap-3 rounded-xl border border-line border-l-4 border-l-pitch bg-surface px-4 py-3 dark:border-l-saffron">
                   {player.photo_url ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={player.photo_url} alt="" className="h-14 w-14 shrink-0 rounded-full object-cover" />
+                    <img src={player.photo_url} alt="" loading="lazy" decoding="async" className="h-14 w-14 shrink-0 rounded-full object-cover" />
                   ) : (
                     <span aria-hidden className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-pitch font-display text-2xl font-bold text-pitch-ink">★</span>
                   )}
