@@ -22,8 +22,8 @@ export default async function NewsPage({ searchParams }: { searchParams: Promise
   return (
     <div>
       <PageTitle>News</PageTitle>
-      <nav aria-label="News type" className="scroll-strip -mx-4 mb-6 px-4">
-        <ul className="flex gap-2">
+      <nav aria-label="News type" className="mb-6">
+        <ul className="flex flex-wrap gap-2">
           {[["", "All"], ...Object.entries(NEWS_TYPES)].map(([k, label]) => {
             const active = (sp.type ?? "") === k;
             return (
@@ -64,7 +64,7 @@ export default async function NewsPage({ searchParams }: { searchParams: Promise
                   <Link href={`/news/${n.id}`} className="group flex gap-4 py-4">
                     {n.cover_url && (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={n.cover_url} alt="" className="h-20 w-28 shrink-0 rounded-lg object-cover" />
+                      <img src={n.cover_url} alt="" loading="lazy" decoding="async" className="h-20 w-28 shrink-0 rounded-lg object-cover" />
                     )}
                     <div className="min-w-0">
                       <p className="text-xs text-muted">{NEWS_TYPES[n.type]}, {fmtDate(n.published_at)}</p>

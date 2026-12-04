@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getSelectedEdition } from "@/lib/data";
 import { fmtTime, localDay } from "@/lib/format";
 import type { MatchView } from "@/lib/types";
+import { MatchTitle } from "@/components/admin/MatchTitle";
 
 export default async function AdminDashboard() {
   const supabase = await createClient();
@@ -60,9 +61,7 @@ export default async function AdminDashboard() {
           {live.map((m) => (
             <Link key={m.id} href={`/admin/live/${m.id}`} className="flex items-center gap-4 rounded-xl bg-pitch px-5 py-4 text-pitch-ink">
               <span className="rounded-full bg-saffron px-3 py-1 text-sm font-semibold text-saffron-ink">Live now</span>
-              <span className="min-w-0 flex-1 truncate font-display text-2xl font-semibold">
-                {m.home_name} {m.home_score}–{m.away_score} {m.away_name}
-              </span>
+              <span className="min-w-0 flex-1 font-display text-2xl font-semibold"><MatchTitle m={m} size="md" /></span>
               <span className="font-medium">Open live control</span>
             </Link>
           ))}
@@ -72,7 +71,7 @@ export default async function AdminDashboard() {
       {!live.length && next && (
         <Link href={`/admin/live/${next.id}`} className="flex flex-wrap items-center gap-4 rounded-xl border border-line bg-surface px-5 py-4">
           <span className="text-sm text-muted">Next up, {fmtTime(next.planned_kickoff_at)}</span>
-          <span className="min-w-0 flex-1 truncate font-display text-2xl font-semibold">{next.home_name} v {next.away_name}</span>
+          <span className="min-w-0 flex-1 font-display text-2xl font-semibold"><MatchTitle m={next} size="md" /></span>
           <span className="btn btn-accent">Open live control</span>
         </Link>
       )}
@@ -105,9 +104,7 @@ export default async function AdminDashboard() {
                 <Link href={`/admin/live/${m.id}`} className="flex items-center gap-4 px-4 py-2.5 hover:bg-paper">
                   <span className="w-20 shrink-0 whitespace-nowrap font-display text-lg font-semibold tabular">{fmtTime(m.planned_kickoff_at)}</span>
                   <span className="h-2.5 w-2.5 rounded-sm" style={{ background: m.badge_color }} aria-hidden />
-                  <span className="min-w-0 flex-1 truncate">
-                    {m.home_name} {m.status === "scheduled" || m.status === "delayed" ? "v" : `${m.home_score}–${m.away_score}`} {m.away_name}
-                  </span>
+                  <span className="min-w-0 flex-1"><MatchTitle m={m} /></span>
                   <span className="text-xs text-muted">{m.status === "finished" ? "FT" : m.status === "scheduled" ? "" : m.status.replace("_", "-")}</span>
                 </Link>
               </li>

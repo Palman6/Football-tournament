@@ -90,7 +90,8 @@ export function ImageField({
       const ext = blob.type === "image/png" ? "png" : blob.type === "image/jpeg" ? "jpg" : (file.name.split(".").pop() ?? "img");
       const path = `${folder}/${crypto.randomUUID()}.${ext}`;
       const supabase = createClient();
-      const { error } = await supabase.storage.from("media").upload(path, blob, { contentType: blob.type, upsert: false });
+      // Each upload gets a new name and is never changed, so browsers may keep it for a year.
+      const { error } = await supabase.storage.from("media").upload(path, blob, { contentType: blob.type, upsert: false, cacheControl: "31536000" });
       if (error) throw error;
       change(supabase.storage.from("media").getPublicUrl(path).data.publicUrl);
     } catch (e) {

@@ -1,3 +1,4 @@
+import { cache } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
@@ -8,11 +9,12 @@ import { Scoreboard } from "@/components/Scoreboard";
 import { LiveRefresher } from "@/components/LiveRefresher";
 import { SectionHeading } from "@/components/ui";
 
-async function getMatch(id: string) {
+// Asked for twice per page view (browser tab title, then the page), fetched once.
+const getMatch = cache(async (id: string) => {
   const supabase = await createClient();
   const { data } = await supabase.from("v_matches").select("*").eq("id", id).maybeSingle();
   return data as MatchView | null;
-}
+});
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const m = await getMatch((await params).id);

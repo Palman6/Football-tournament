@@ -29,8 +29,8 @@ export function CategoryTabs({
   if (tabs.length <= 1) return null;
 
   return (
-    <nav aria-label="Category" className="scroll-strip -mx-4 px-4">
-      <ul className="flex gap-2 py-1">
+    <nav aria-label="Category">
+      <ul className="flex flex-wrap gap-2 py-1">
         {tabs.map((t) => {
           const active = t.id === activeId;
           return (
