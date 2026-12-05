@@ -98,6 +98,28 @@ function BracketMatch({ m, href }: { m: MatchView; href: string }) {
   );
 }
 
+/** The box after the final: the tournament winner once the final is decided, an empty place until then. */
+function Champion({ final }: { final: MatchView }) {
+  const side = winnerSide(final);
+  if (!side) {
+    return (
+      <div className="w-40 rounded-lg border border-dashed border-line px-2.5 py-3 text-sm italic text-muted sm:w-48">
+        Winner of the final
+      </div>
+    );
+  }
+  const name = side === "home" ? final.home_name : final.away_name;
+  return (
+    <div className="w-40 overflow-hidden rounded-lg border border-saffron bg-surface shadow-sm ring-1 ring-saffron sm:w-48">
+      <div className="bg-saffron px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-saffron-ink">Champions</div>
+      <div className="flex items-center gap-2 px-2.5 py-3">
+        <TeamBadge name={name} logo={side === "home" ? final.home_logo : final.away_logo} size="sm" />
+        <span className="min-w-0 flex-1 break-words font-display text-lg font-bold leading-tight">{name}</span>
+      </div>
+    </div>
+  );
+}
+
 // Lines joining a pair of matches to the match their winners play in. Each match sits in an equal slice of
 // its column, so a pair's shared edge is level with the middle of the next round's match.
 const LINE = "after:absolute after:w-3 after:border-muted/60 before:absolute before:border-muted/60";
@@ -107,11 +129,13 @@ const IN = "before:-left-3 before:top-1/2 before:w-3 before:border-t";
 
 /**
  * A category's knockout matches drawn as a bracket. On a phone it scrolls sideways inside its own box.
- * A third-place match is not part of the tree, so it is shown on its own underneath.
+ * A third-place match is not part of the tree, so it is left out: it is listed under Matches like any other.
  */
 export function Bracket({ matches, matchHref }: { matches: MatchView[]; matchHref: (m: MatchView) => string }) {
-  const third = matches.filter((m) => m.stage === "third_place");
   const { rounds, linked } = buildRounds(matches.filter((m) => m.stage !== "third_place"));
+  // The winner gets a column of its own after the final, when there is exactly one final to take it from.
+  const lastRound = rounds[rounds.length - 1];
+  const final = lastRound?.length === 1 && lastRound[0]!.stage === "final" ? lastRound[0]! : null;
   return (
     <div className="space-y-6">
       {rounds.length > 0 && (
@@ -127,7 +151,7 @@ export function Bracket({ matches, matchHref }: { matches: MatchView[]; matchHre
                       ? `${LINE} ${last ? "" : i % 2 === 0 ? OUT_TOP : OUT_BOTTOM} ${r > 0 ? IN : ""}`
                       : "";
                     return (
-                      <li key={m.id} className={`relative flex flex-1 items-center py-2 ${last ? "" : "pr-6"} ${lines}`}>
+                      <li key={m.id} className={`relative flex flex-1 items-center py-2 ${last && !final ? "" : "pr-6"} ${lines}`}>
                         <BracketMatch m={m} href={matchHref(m)} />
                       </li>
                     );
@@ -135,14 +159,14 @@ export function Bracket({ matches, matchHref }: { matches: MatchView[]; matchHre
                 </ol>
               </div>
             ))}
-          </div>
-        </div>
-      )}
-      {third.length > 0 && (
-        <div>
-          <h3 className="mb-2 text-sm font-medium text-muted">Third place</h3>
-          <div className="flex flex-wrap gap-3">
-            {third.map((m) => <BracketMatch key={m.id} m={m} href={matchHref(m)} />)}
+            {final && (
+              <div className="flex flex-col">
+                <h3 className="mb-2 w-40 text-sm font-medium text-muted sm:w-48">Winner</h3>
+                <div className="relative flex flex-1 items-center py-2 before:absolute before:-left-6 before:top-1/2 before:w-6 before:border-t before:border-muted/60">
+                  <Champion final={final} />
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

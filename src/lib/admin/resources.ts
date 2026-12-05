@@ -110,7 +110,8 @@ export const STATUSES = [
   { value: "postponed", label: "Postponed" },
 ];
 
-const categoryRef: Field["ref"] = { from: "v_category_options" };
+// The plain category name: the edition is already named in the header, and only its categories are offered.
+const categoryRef: Field["ref"] = { from: "categories", label: "name", orderBy: "sort_order" };
 const entryRef: Field["ref"] = { from: "v_entry_options", parentKey: "category_id", dependsOn: "category_id" };
 /** The two sides of a match: teams of the chosen category and, for a group-stage match, of the chosen group only. */
 const matchEntryRef: Field["ref"] = {
@@ -171,7 +172,9 @@ export const RESOURCES: Record<string, Resource> = {
       { name: "code", label: "Letter", type: "text", required: true, placeholder: "A", help: "Used in knockout placeholders like A1, B2." },
       { name: "name", label: "Name", type: "text", placeholder: "Group A" },
     ],
-    listColumns: ["code", "name", "category_id"],
+    // The letter stays in the form (knockout placeholders use it) but not in the list: the name says it already.
+    computed: { group: { label: "Group", text: (r) => String(r.name || `Group ${r.code}`) } },
+    listColumns: ["group", "category_id"],
   },
   players: {
     key: "players",
