@@ -21,7 +21,15 @@ export interface Field {
     dependsOn?: string;    // form field whose value must match parentKey
     requireParent?: boolean; // keep the dropdown empty until dependsOn is chosen
     orderBy?: string;
+    /**
+     * A second narrowing, on top of dependsOn. While form field `when.field` equals `when.equals`, only options
+     * whose `key` column matches form field `dependsOn` are offered; if that field is empty but has choices,
+     * the dropdown waits for it. (A group-stage match offers only the teams of its group.)
+     */
+    within?: { key: string; dependsOn: string; when: { field: string; equals: string } };
   };
+  /** Shown in the list when the field is empty (a match with no date yet: "TBD"). */
+  emptyText?: string;
   /** Shown in the list when the ref is empty (e.g. a knockout placeholder). */
   fallback?: string;
   /** Prefill with the current edition's id when creating. */
@@ -104,6 +112,11 @@ export const STATUSES = [
 
 const categoryRef: Field["ref"] = { from: "v_category_options" };
 const entryRef: Field["ref"] = { from: "v_entry_options", parentKey: "category_id", dependsOn: "category_id" };
+/** The two sides of a match: teams of the chosen category and, for a group-stage match, of the chosen group only. */
+const matchEntryRef: Field["ref"] = {
+  from: "v_entries", label: "name", parentKey: "category_id", dependsOn: "category_id",
+  within: { key: "group_id", dependsOn: "group_id", when: { field: "stage", equals: "group" } },
+};
 
 export const RESOURCES: Record<string, Resource> = {
   editions: {
@@ -194,12 +207,14 @@ export const RESOURCES: Record<string, Resource> = {
     filter: "category_id",
     fields: [
       { name: "category_id", label: "Category", type: "ref", required: true, ref: categoryRef },
-      { name: "planned_kickoff_at", label: "Kick-off", type: "datetime", required: true },
+      { name: "planned_kickoff_at", label: "Kick-off", type: "datetime", emptyText: "TBD",
+        help: "Leave empty if the date is not decided yet. The match is then shown as TBD." },
       { name: "stage", label: "Stage", type: "select", options: STAGES, default: "group" },
-      { name: "group_id", label: "Group", type: "ref", ref: { from: "v_group_options", parentKey: "category_id", dependsOn: "category_id" } },
+      { name: "group_id", label: "Group", type: "ref", ref: { from: "v_group_options", parentKey: "category_id", dependsOn: "category_id" },
+        help: "For a group-stage match, choose the group first: only its teams can then be picked." },
       { name: "code", label: "Match code", type: "text", placeholder: "SF1", help: "Needed for knockouts that feed later rounds." },
-      { name: "home_entry_id", label: "Home team", type: "ref", ref: entryRef, fallback: "home_placeholder" },
-      { name: "away_entry_id", label: "Away team", type: "ref", ref: entryRef, fallback: "away_placeholder" },
+      { name: "home_entry_id", label: "Home team", type: "ref", ref: matchEntryRef, fallback: "home_placeholder" },
+      { name: "away_entry_id", label: "Away team", type: "ref", ref: matchEntryRef, fallback: "away_placeholder" },
       { name: "home_placeholder", label: "Home placeholder", type: "text", placeholder: "A1",
         help: "For knockouts, leave the team empty and use a placeholder: A1 (1st in Group A), P2 (2nd overall), W:SF1 (winner of SF1)." },
       { name: "away_placeholder", label: "Away placeholder", type: "text", placeholder: "B2" },

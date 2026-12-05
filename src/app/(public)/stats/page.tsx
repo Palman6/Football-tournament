@@ -2,10 +2,12 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { getContext } from "@/lib/data";
 import { createClient } from "@/lib/supabase/server";
-import type { PlayerStatRow } from "@/lib/types";
+import type { MatchView, PlayerStatRow } from "@/lib/types";
 import { CategoryTabs } from "@/components/CategoryTabs";
-import { TeamBadge } from "@/components/TeamBadge";
-import { Empty, PageTitle, SectionHeading, TABLE_BOX, TABLE_HEAD, TABLE_STRIPE } from "@/components/ui";
+import { StatTabs } from "@/components/StatTabs";
+import { PlayerLeaderboard, TeamLeaderboard, type TeamStat } from "@/components/Leaderboard";
+import { METRICS, PAGE_SIZE, type Metric } from "@/lib/stats";
+import { Empty, PageTitle, SectionHeading } from "@/components/ui";
 
 export const metadata: Metadata = { title: "Stats" };
 
@@ -17,38 +19,24 @@ type Award = {
   entry: { team: { id: string; name: string; logo_url: string | null } | null } | null;
 };
 
-function Leaderboard({
-  rows,
-  value,
-  unit,
-  extra,
-  emptyText,
-}: {
-  rows: PlayerStatRow[];
-  value: (r: PlayerStatRow) => React.ReactNode;
-  unit: string;
-  extra?: (r: PlayerStatRow) => React.ReactNode;
-  emptyText: string;
-}) {
-  if (!rows.length) return <p className="text-sm text-muted">{emptyText}</p>;
-  return (
-    <ol className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface shadow-sm">
-      {rows.map((r, i) => (
-        <li key={`${r.player_id}-${r.team_entry_id}`} className="flex items-center gap-3 px-4 py-2.5">
-          <span className={`w-5 font-display text-lg font-semibold tabular ${i === 0 ? "text-ink" : "text-muted"}`}>{i + 1}</span>
-          <TeamBadge name={r.team_name} logo={r.logo_url} size="sm" />
-          <div className="min-w-0 flex-1">
-            <Link href={`/players/${r.player_id}`} className="block truncate font-medium hover:underline">{r.full_name}</Link>
-            <span className="block truncate text-xs text-muted">{r.team_name}{extra ? extra(r) : null}</span>
-          </div>
-          <span className="text-right">
-            <span className="font-display text-2xl font-bold tabular">{value(r)}</span>
-            <span className="sr-only"> {unit}</span>
-          </span>
-        </li>
-      ))}
-    </ol>
-  );
+/** Matches a team finished without conceding. Counted per team: the site does not record who kept goal. */
+function cleanSheets(matches: Pick<MatchView, "home_entry_id" | "away_entry_id" | "home_team_id" | "away_team_id" | "home_name" | "away_name" | "home_logo" | "away_logo" | "home_score" | "away_score">[]) {
+  const rows = new Map<string, TeamStat>();
+  for (const m of matches) {
+    const sides = [
+      { id: m.home_entry_id, team: m.home_team_id, name: m.home_name, logo: m.home_logo, against: m.away_score },
+      { id: m.away_entry_id, team: m.away_team_id, name: m.away_name, logo: m.away_logo, against: m.home_score },
+    ];
+    for (const s of sides) {
+      if (!s.id) continue;
+      const row = rows.get(s.id) ?? { entry_id: s.id, team_id: s.team, name: s.name, logo: s.logo, played: 0, value: 0 };
+      row.played++;
+      if (s.against === 0) row.value++;
+      rows.set(s.id, row);
+    }
+  }
+  return [...rows.values()].filter((r) => r.value > 0)
+    .sort((a, b) => b.value - a.value || a.played - b.played || a.name.localeCompare(b.name));
 }
 
 export default async function StatsPage({ searchParams }: { searchParams: Promise<{ cat?: string }> }) {
@@ -57,16 +45,25 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
   if (!edition || !category) return <Empty title="No tournament yet" />;
 
   const supabase = await createClient();
-  const [scorers, assists, cards, awards] = await Promise.all([
-    supabase.from("v_top_scorers").select("*").eq("category_id", category.id)
-      .order("goals", { ascending: false }).order("penalties").order("full_name").limit(10),
-    supabase.from("v_top_assists").select("*").eq("category_id", category.id)
-      .order("assists", { ascending: false }).order("full_name").limit(10),
-    supabase.from("v_discipline").select("*").eq("category_id", category.id)
-      .order("reds", { ascending: false }).order("yellows", { ascending: false }).order("full_name").limit(15),
+  // The first ten of a leaderboard, and how many there are in all. Further tens are fetched when asked for.
+  const firstPage = (metric: Metric) => {
+    let q = supabase.from(METRICS[metric].view).select("*", { count: "exact" }).eq("category_id", category.id)
+      .gt(metric, 0).order(metric, { ascending: false });
+    METRICS[metric].ties.forEach((c) => { q = q.order(c); });
+    return q.range(0, PAGE_SIZE - 1);
+  };
+  const [scorers, assists, yellows, reds, finished, awards] = await Promise.all([
+    firstPage("goals"), firstPage("assists"), firstPage("yellows"), firstPage("reds"),
+    supabase.from("v_matches")
+      .select("home_entry_id,away_entry_id,home_team_id,away_team_id,home_name,away_name,home_logo,away_logo,home_score,away_score")
+      .eq("category_id", category.id).eq("status", "finished"),
     supabase.from("awards").select("id,title,note,player:players(id,full_name,photo_url),entry:team_entries(team:teams(id,name,logo_url))").eq("category_id", category.id),
   ]);
-  const scorerRows = (scorers.data as PlayerStatRow[]) ?? [];
+  const board = (metric: Metric, res: { data: unknown; count: number | null }, emptyText: string) => (
+    <PlayerLeaderboard key={`${category.id}-${metric}`} metric={metric} categoryId={category.id}
+      initial={(res.data as PlayerStatRow[]) ?? []} total={res.count ?? 0} emptyText={emptyText} />
+  );
+  const cleanRows = cleanSheets((finished.data as MatchView[]) ?? []);
   const awardRows = (awards.data as unknown as Award[]) ?? [];
   // Team awards (no player chosen) come first, then individual ones.
   const byTitle = (a: Award, b: Award) => a.title.localeCompare(b.title);
@@ -85,7 +82,7 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
           {teamAwards.map((a) => {
             const team = a.entry?.team ?? null;
             return (
-              <div key={a.id} className="flex items-center gap-4 rounded-xl bg-saffron px-5 py-5 text-saffron-ink shadow-sm sm:last:odd:col-span-2">
+              <div key={a.id} className="flex min-w-0 items-center gap-4 rounded-xl bg-saffron px-5 py-5 text-saffron-ink shadow-sm sm:last:odd:col-span-2">
                 {team?.logo_url ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={team.logo_url} alt="" className="h-20 w-20 shrink-0 rounded-full bg-white object-contain ring-2 ring-saffron-ink/30" />
@@ -102,7 +99,7 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
                 <div className="min-w-0">
                   <div className="text-xs font-bold uppercase tracking-widest">Team award · {a.title}</div>
                   {team ? (
-                    <Link href={`/teams/${team.id}`} className="block font-display text-4xl font-bold uppercase leading-tight hover:underline">{team.name}</Link>
+                    <Link href={`/teams/${team.id}`} className="block break-words font-display text-3xl font-bold uppercase leading-tight hover:underline sm:text-4xl">{team.name}</Link>
                   ) : (
                     <div className="font-display text-4xl font-bold leading-tight">To be announced</div>
                   )}
@@ -141,53 +138,17 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
         </section>
       )}
 
-      <div className="grid gap-8 md:grid-cols-2">
-        <section>
-          <SectionHeading>Golden Boot</SectionHeading>
-          <Leaderboard rows={scorerRows} value={(r) => r.goals} unit="goals"
-            extra={(r) => (r.penalties ? `, ${r.penalties} pen.` : null)}
-            emptyText="No goals scored yet." />
-        </section>
-        <section>
-          <SectionHeading>Top assists</SectionHeading>
-          <Leaderboard rows={(assists.data as PlayerStatRow[]) ?? []} value={(r) => r.assists} unit="assists"
-            emptyText="No assists recorded yet." />
-        </section>
-      </div>
-
-      <section>
-        <SectionHeading>Cards</SectionHeading>
-        {(cards.data as PlayerStatRow[])?.length ? (
-          <div className={TABLE_BOX}>
-            <table className="w-full text-sm">
-              <thead>
-                <tr className={TABLE_HEAD}>
-                  <th scope="col" className="px-4 py-3 text-left font-semibold">Player</th>
-                  <th scope="col" className="px-2 py-3 text-left font-semibold">Team</th>
-                  <th scope="col" className="px-3 py-3 text-center font-semibold">
-                    <span className="inline-block h-3.5 w-2.5 rounded-[2px] bg-saffron align-middle ring-1 ring-pitch-ink/70" aria-hidden /> <span className="sr-only">Yellow cards</span>
-                  </th>
-                  <th scope="col" className="px-4 py-3 text-center font-semibold">
-                    <span className="inline-block h-3.5 w-2.5 rounded-[2px] bg-card-red align-middle ring-1 ring-pitch-ink/70" aria-hidden /> <span className="sr-only">Red cards</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {(cards.data as PlayerStatRow[]).map((r) => (
-                  <tr key={`${r.player_id}-${r.team_entry_id}`} className={TABLE_STRIPE}>
-                    <td className="px-4 py-2.5"><Link href={`/players/${r.player_id}`} className="font-medium hover:underline">{r.full_name}</Link></td>
-                    <td className="px-2 py-2.5 text-muted">{r.team_name}</td>
-                    <td className="px-3 py-2.5 text-center font-display text-base font-semibold tabular">{r.yellows}</td>
-                    <td className="px-4 py-2.5 text-center font-display text-base font-semibold tabular">{r.reds}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="text-sm text-muted">No cards shown yet.</p>
-        )}
-      </section>
+      <StatTabs
+        tabs={[
+          { id: "goals", label: "Goals", title: "Top scorers", content: board("goals", scorers, "No goals scored yet.") },
+          { id: "assists", label: "Assists", title: "Top assists", content: board("assists", assists, "No assists recorded yet.") },
+          { id: "cs", label: "CS", title: "Clean sheets", content: (
+            <TeamLeaderboard key={category.id} rows={cleanRows} categoryId={category.id} unit="clean sheets" emptyText="No clean sheets yet." />
+          ) },
+          { id: "yellow", label: "Yellow", title: "Yellow cards", content: board("yellows", yellows, "No yellow cards shown yet.") },
+          { id: "red", label: "Red", title: "Red cards", content: board("reds", reds, "No red cards shown yet.") },
+        ]}
+      />
     </div>
   );
 }

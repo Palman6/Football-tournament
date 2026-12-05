@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { createClient } from "@/lib/supabase/server";
-import { fmtLongDay, fmtTime, STAGE_LABEL } from "@/lib/format";
+import { fmtLongDay, fmtTime, legLabel, STAGE_LABEL } from "@/lib/format";
 import type { MatchEventView, MatchView, NewsItem } from "@/lib/types";
 import { Scoreboard } from "@/components/Scoreboard";
 import { LiveRefresher } from "@/components/LiveRefresher";
@@ -38,14 +38,13 @@ function eventText(e: MatchEventView) {
 
 export default async function MatchPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const m = await getMatch(id);
-  if (!m) notFound();
-
   const supabase = await createClient();
-  const [{ data: evData }, { data: newsData }] = await Promise.all([
+  const [m, { data: evData }, { data: newsData }] = await Promise.all([
+    getMatch(id),
     supabase.from("v_match_events").select("*").eq("match_id", id).order("minute", { ascending: true, nullsFirst: false }).order("created_at"),
     supabase.from("news").select("id,title,type,published_at").eq("match_id", id).order("published_at", { ascending: false }),
   ]);
+  if (!m) notFound();
   const events = (evData as MatchEventView[]) ?? [];
   const reports = (newsData as Pick<NewsItem, "id" | "title" | "type" | "published_at">[]) ?? [];
 
@@ -56,9 +55,9 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
   };
 
   const info: [string, React.ReactNode][] = [
-    ["Kick-off", `${fmtLongDay(m.planned_kickoff_at)}, ${fmtTime(m.planned_kickoff_at)}`],
+    ["Kick-off", m.planned_kickoff_at ? `${fmtLongDay(m.planned_kickoff_at)}, ${fmtTime(m.planned_kickoff_at)}` : "To be decided"],
     ["Category", m.category_name],
-    ["Stage", m.stage === "group" ? (m.group_name ?? "Group stage") : STAGE_LABEL[m.stage]],
+    ["Stage", [m.stage === "group" ? (m.group_name ?? "Group stage") : STAGE_LABEL[m.stage], legLabel(m)].filter(Boolean).join(", ")],
     ["Match length", `2 × ${m.half_length_minutes} minutes`],
     ...(m.referee ? ([["Referee", m.referee]] as [string, string][]) : []),
   ];

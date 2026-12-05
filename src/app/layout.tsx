@@ -22,7 +22,9 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${barlow.variable} ${barlowCondensed.variable}`}>
-      <body className="min-h-screen">{children}</body>
+      {/* Browser extensions (Grammarly and the like) add their own attributes to <body> before the page starts.
+          That is harmless, so React is told not to report it as an error. It covers this one tag only. */}
+      <body className="min-h-screen" suppressHydrationWarning>{children}</body>
     </html>
   );
 }

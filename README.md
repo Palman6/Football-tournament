@@ -79,7 +79,8 @@ Do these in order in the admin panel (the dashboard shows a checklist):
 3. **Groups**: e.g. A and B for Open. Skip groups for a single league table.
 4. **Teams**: add each team and choose its category and group. For a team that played in an earlier edition, choose *Existing team* in the same form instead of creating it again; it keeps its name and logo.
 5. Open a team to add its players with shirt numbers. New players can be created right there. A returning player is picked under *Existing player*, after ticking *Also list players from other editions*.
-6. **Matches**: create the schedule. For knockouts, leave the teams empty and fill the placeholders instead.
+6. **Matches**: create the schedule. The kick-off date can be left empty; the match is then shown as "TBD" until you set one.
+7. **Knockouts**: on the Schedule page, press **Generate … knockouts** for a category. Choose the first round (final only, semi-finals, quarter-finals or round of 16) and whether to add a third-place match. Every match down to the final is created, without dates, with the placeholders below already filled in. You can also add knockout matches by hand under Matches: leave the teams empty and fill the placeholders instead.
 
 ### Knockout placeholders
 
@@ -90,7 +91,9 @@ Do these in order in the admin panel (the dashboard shows a checklist):
 | `W:SF1` | Winner of the match with code `SF1` |
 | `L:SF1` | Loser of `SF1` (for a third-place match) |
 
-After the group stage ends, or after a knockout match, press **Update bracket** on the Schedule page to fill in the next teams.
+The bracket fills itself in. When a knockout match ends, its winner goes into the next round. Group places are filled once every team in each group has played every other and no group match is left to play. If a place is still waiting (the groups were not a full round-robin, say), press **Update bracket** on the Schedule page.
+
+Only empty places are filled, so a team you choose by hand is never replaced. If you correct a result after its winner has already moved on, change the team in the next match yourself.
 
 ## On match day
 

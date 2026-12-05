@@ -29,10 +29,9 @@ const POS_ORDER = ["GK", "DF", "MF", "FW"];
 export default async function TeamPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ cat?: string }> }) {
   const { id } = await params;
   const sp = await searchParams;
-  const team = await getTeam(id);
+  const [team, edition] = await Promise.all([getTeam(id), getCurrentEdition()]);
   if (!team) notFound();
 
-  const edition = await getCurrentEdition();
   const supabase = await createClient();
   const { data: entryData } = await supabase.from("v_entries").select("*").eq("team_id", id)
     .eq("edition_id", edition?.id ?? "").order("category_sort");

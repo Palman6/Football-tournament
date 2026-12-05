@@ -6,16 +6,18 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { selectedEdition, type EditionScope } from "@/lib/edition";
-import { RESOURCES, type Field } from "@/lib/admin/resources";
-import { fmtDate, fmtDay, fmtTime, fromLocalInput, toLocalInput } from "@/lib/format";
+import { RESOURCES, STAGES, type Field } from "@/lib/admin/resources";
+import { PAGE_SIZE } from "@/lib/stats";
+import { fmtDate, fmtDay, fmtKickoff, fmtTime, fromLocalInput, toLocalInput } from "@/lib/format";
 import { ImageField, removeMedia } from "./ImageField";
 import { useConfirm } from "./ConfirmDialog";
 import { FilterPills } from "./FilterPills";
+import { Pager, usePaged } from "@/components/Pager";
 import { TABLE_BOX, TABLE_HEAD, TABLE_STRIPE } from "@/components/ui";
 import { TeamBadge } from "@/components/TeamBadge";
 
 type Row = Record<string, unknown> & { id: string };
-type Option = { id: string; label: string; parent?: string | null };
+type Option = { id: string; label: string; parent?: string | null; within?: string | null };
 /** A team entered in a category, with the group it is in now (groups form only). */
 type Entry = { id: string; name: string; logo_url: string | null; category_id: string; group_id: string | null; group_code: string | null };
 
@@ -35,6 +37,10 @@ export function errorText(e: { message?: string; code?: string } | null) {
   // A form field has no column in the database yet: the database is older than the code.
   if (e.code === "PGRST204" || e.code === "42703") {
     return `The database needs a one-time update before this can be saved. ${UPGRADE_STEPS} Then save again. (${e.message})`;
+  }
+  // An empty kick-off date on a database that still insists on one.
+  if (e.code === "23502" && /planned_kickoff_at/.test(e.message ?? "")) {
+    return `The database needs a one-time update before a match can be saved without a date. ${UPGRADE_STEPS} Or choose a date.`;
   }
   if (e.code === "23505") return "That already exists. Names, shirt numbers and match codes must be unique.";
   if (e.code === "23503") return "This is still used elsewhere. Remove the linked items first.";
@@ -75,7 +81,7 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
         const r = f.ref!;
         const labelCol = r.label ?? "label";
         const valueCol = r.value ?? "id";
-        const cols = [valueCol, labelCol, r.parentKey].filter(Boolean).join(",");
+        const cols = [valueCol, labelCol, r.parentKey, r.within?.key].filter(Boolean).join(",");
         let q = supabase.from(r.from).select(cols);
         // Only offer things from the edition being viewed. (The list of editions itself is never narrowed.)
         if (scope && r.from === "v_category_options") q = q.eq("edition_id", scope.id);
@@ -84,7 +90,7 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
         // A view can return the same option more than once (a team entered in two categories), so repeats are dropped.
         const seen = new Set<string>();
         const list = ((data ?? []) as unknown as Record<string, string>[])
-          .map((d) => ({ id: d[valueCol]!, label: d[labelCol] ?? "", parent: r.parentKey ? d[r.parentKey] : null }))
+          .map((d) => ({ id: d[valueCol]!, label: d[labelCol] ?? "", parent: r.parentKey ? d[r.parentKey] : null, within: r.within ? (d[r.within.key] ?? null) : null }))
           .filter((o) => {
             const key = `${o.id}|${o.parent ?? ""}`;
             return seen.has(key) ? false : !!seen.add(key);
@@ -137,7 +143,7 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
   }, [supabase]);
 
   const labelFor = (f: Field, value: unknown, row?: Row) => {
-    if (value == null || value === "") return f.fallback && row?.[f.fallback] ? String(row[f.fallback]) : "";
+    if (value == null || value === "") return f.fallback && row?.[f.fallback] ? String(row[f.fallback]) : (f.emptyText ?? "");
     if (f.type === "ref") return options[f.name]?.find((o) => o.id === value)?.label ?? "…";
     if (f.type === "select") return f.options?.find((o) => o.value === value)?.label ?? String(value);
     if (f.type === "checkbox") return value ? "Yes" : "No";
@@ -156,6 +162,8 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
     return res.listColumns.some((c) => cellText(c, r).toLowerCase().includes(s));
   });
   const unlinkedView = !!res.editionLink && filter === UNLINKED;
+  // Ten rows at a time. A new search or filter starts again from the first page.
+  const paged = usePaged(visible, `${res.key}|${filter}|${search}`);
 
   const imageFields = res.fields.filter((f) => f.type === "image");
   const savedRow = () => rows.find((r) => r.id === editing?.id);
@@ -196,9 +204,78 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
     return null;
   }
 
+  /**
+   * What a dropdown offers for the form as it stands. `waiting` names the field that has to be chosen first.
+   */
+  function choices(f: Field, form: Record<string, unknown> | null) {
+    const r = f.ref;
+    const parent = r?.dependsOn ? form?.[r.dependsOn] : undefined;
+    if (r?.requireParent && !parent) return { waiting: r.dependsOn!, opts: [] as Option[] };
+    let opts = (options[f.name] ?? []).filter((o) => !r?.dependsOn || !parent || o.parent === parent);
+    const w = r?.within;
+    if (w && form?.[w.when.field] === w.when.equals) {
+      const chosen = form?.[w.dependsOn];
+      if (chosen) opts = opts.filter((o) => o.within === chosen);
+      // Nothing chosen yet: wait for it, unless there is nothing to choose (a category played without groups).
+      else if (choices(fieldsByName[w.dependsOn]!, form).opts.length) return { waiting: w.dependsOn, opts: [] as Option[] };
+    }
+    return { waiting: null, opts };
+  }
+
+  /**
+   * Matches only: a team can't play itself, and two teams meet once per stage unless the admin says the new
+   * match is a second leg. Two is the most. Returns false when the save should stop.
+   */
+  async function matchPairAllowed() {
+    const form = editing!;
+    const [home, away] = [form.home_entry_id, form.away_entry_id] as (string | null | undefined)[];
+    if (!home || !away) return true;
+    if (home === away) {
+      setFormError("Home team and away team are the same. Choose two different teams.");
+      return false;
+    }
+    // An edit that leaves the pairing alone (a new kick-off time, a referee) is not asked again.
+    const saved = savedRow();
+    if (saved && ["category_id", "stage", "home_entry_id", "away_entry_id"].every((k) => saved[k] === form[k])) return true;
+
+    let q = supabase.from("matches").select("id,planned_kickoff_at")
+      .eq("category_id", form.category_id as string).eq("stage", (form.stage as string) || "group")
+      .or(`and(home_entry_id.eq.${home},away_entry_id.eq.${away}),and(home_entry_id.eq.${away},away_entry_id.eq.${home})`)
+      .order("planned_kickoff_at");
+    if (form.id) q = q.neq("id", form.id as string);
+    const { data, error } = await q;
+    if (error) { setFormError(errorText(error)); return false; }
+    const others = (data ?? []) as { planned_kickoff_at: string | null }[];
+    if (!others.length) return true;
+
+    const name = (id: string) => options.home_entry_id?.find((o) => o.id === id)?.label ?? "This team";
+    const stage = STAGES.find((s) => s.value === ((form.stage as string) || "group"))?.label.toLowerCase();
+    const when = others.map((o) => (o.planned_kickoff_at ? fmtKickoff(o.planned_kickoff_at) : "no date yet")).join(" and ");
+    if (others.length >= 2) {
+      setFormError(`${name(home)} and ${name(away)} already have two matches in the ${stage} (${when}). A third can't be added.`);
+      return false;
+    }
+    return confirm({
+      title: "These teams already play each other",
+      message: `${name(home)} and ${name(away)} already have a ${stage} match (${when}). Save this one as a second match between them? The earlier of the two is shown as the 1st leg and the later as the 2nd leg.`,
+      confirmLabel: "Save as second match",
+    });
+  }
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     if (!editing) return;
+    // A team from outside the chosen group can reach here only on a match saved before this rule existed.
+    for (const f of res.fields) {
+      if (!f.ref?.within || !editing[f.name] || !options[f.name]) continue;
+      const { waiting, opts } = choices(f, editing);
+      const parentLabel = fieldsByName[f.ref.within.dependsOn]!.label.toLowerCase();
+      if (waiting) return setFormError(`Choose the ${fieldsByName[waiting]!.label.toLowerCase()} first, then the teams.`);
+      if (!opts.some((o) => o.id === editing[f.name])) {
+        return setFormError(`${f.label}: this team is not in the chosen ${parentLabel}. Pick a team from the list, or change the ${parentLabel}.`);
+      }
+    }
+    if (res.key === "matches" && !(await matchPairAllowed())) return;
     setSaving(true);
     setFormError(null);
     const payload: Record<string, unknown> = {};
@@ -296,6 +373,12 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
       res.fields.forEach((f) => {
         if (f.ref?.dependsOn && changed.has(f.ref.dependsOn)) { next[f.name] = null; changed.add(f.name); }
       });
+      // A choice the form no longer offers (a team outside the group just picked) is cleared, not kept out of sight.
+      res.fields.forEach((f) => {
+        const w = f.ref?.within;
+        if (!w || !next[f.name] || !(changed.has(w.dependsOn) || changed.has(w.when.field))) return;
+        if (!choices(f, next).opts.some((o) => o.id === next[f.name])) next[f.name] = null;
+      });
       return next;
     });
 
@@ -344,10 +427,9 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
           </select>
         );
       case "ref": {
-        const parent = f.ref?.dependsOn ? editing?.[f.ref.dependsOn] : undefined;
-        const waiting = !!f.ref?.requireParent && !parent;
-        const opts = waiting ? [] : (options[f.name] ?? []).filter((o) => !f.ref?.dependsOn || !parent || o.parent === parent);
-        const parentLabel = fieldsByName[f.ref?.dependsOn ?? ""]?.label.toLowerCase();
+        const { waiting: waitingFor, opts } = choices(f, editing);
+        const waiting = !!waitingFor;
+        const parentLabel = fieldsByName[waitingFor ?? ""]?.label.toLowerCase();
         // A saved value that the list no longer offers (say, a team from another edition) gets its own option,
         // so it doesn't look like "None" while still being saved.
         const outside = !waiting && !!v && !!options[f.name] && !opts.some((o) => o.id === v);
@@ -402,7 +484,7 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
           </p>
         ) : (
           <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {visible.map((r) => {
+            {paged.shown.map((r) => {
               const k = res.cards!;
               const published = !!r[k.published];
               return (
@@ -457,7 +539,7 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
                     ? res.editionLink.emptyText
                     : <>Nothing here yet. Use &ldquo;Add {res.singular}&rdquo; to create one.</>}
               </td></tr>
-            ) : visible.map((r) => {
+            ) : paged.shown.map((r) => {
               const highlighted = !!res.highlight && !!r[res.highlight.column];
               return (
               <tr key={r.id} className={`cursor-pointer hover:bg-pitch/10 dark:hover:bg-pitch/40 ${highlighted ? "bg-win/10 shadow-[inset_4px_0_0_var(--win)]" : TABLE_STRIPE}`} onClick={() => openForm({ ...r })}>
@@ -505,7 +587,8 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
         </table>
       </div>
       )}
-      <p className="mt-2 text-xs text-muted">{visible.length} shown</p>
+      <Pager page={paged.page} total={visible.length} onPage={paged.setPage} />
+      {visible.length <= PAGE_SIZE && <p className="mt-2 text-xs text-muted">{visible.length} shown</p>}
 
       {editing && (
         <div className="fixed inset-0 z-40 flex justify-end bg-black/40" onClick={() => !saving && closeForm()}>

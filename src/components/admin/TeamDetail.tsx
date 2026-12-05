@@ -150,8 +150,9 @@ export function TeamDetail({ teamId }: { teamId: string }) {
 
       <header className="flex flex-wrap items-center gap-4">
         <TeamBadge name={team.name} logo={team.logo_url} size="lg" />
-        <div className="min-w-0 flex-1">
-          <h1 className="font-display text-4xl font-bold leading-none">{team.name}</h1>
+        {/* basis-48: on a phone the name keeps its room and the buttons drop to their own line, instead of sitting on top of it. */}
+        <div className="min-w-0 flex-1 basis-48">
+          <h1 className="break-words font-display text-4xl font-bold leading-none">{team.name}</h1>
           <p className="mt-1 text-sm text-muted">
             {[team.short_name, team.home_town].filter(Boolean).join(" · ") || "No details yet"}
           </p>

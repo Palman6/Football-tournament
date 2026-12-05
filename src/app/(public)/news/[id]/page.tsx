@@ -22,10 +22,12 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 
 export default async function NewsArticle({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const n = await getNews(id);
-  if (!n) notFound();
   const supabase = await createClient();
-  const { data } = await supabase.from("news_photos").select("id,url,caption").eq("news_id", id).order("sort_order");
+  const [n, { data }] = await Promise.all([
+    getNews(id),
+    supabase.from("news_photos").select("id,url,caption").eq("news_id", id).order("sort_order"),
+  ]);
+  if (!n) notFound();
   const photos = (data as Photo[]) ?? [];
 
   return (

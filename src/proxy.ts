@@ -22,10 +22,12 @@ export async function proxy(request: NextRequest) {
     },
   );
 
-  const { data: { user } } = await supabase.auth.getUser();
+  // Checks the sign-in token's signature here, without a trip to the sign-in server on every click.
+  // An expired session is still renewed, and the database itself decides what an account may change.
+  const { data } = await supabase.auth.getClaims();
   const isLogin = request.nextUrl.pathname.startsWith("/admin/login");
 
-  if (!user && !isLogin) {
+  if (!data?.claims && !isLogin) {
     const url = request.nextUrl.clone();
     url.pathname = "/admin/login";
     return NextResponse.redirect(url);

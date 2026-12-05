@@ -9,10 +9,11 @@ export const dynamic = "force-dynamic";
 
 export default async function PublicLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient();
-  const [edition, { data: { user } }] = await Promise.all([
+  const [edition, { data: auth }] = await Promise.all([
     getCurrentEdition().catch(() => null),
-    supabase.auth.getUser(),
+    supabase.auth.getClaims(),
   ]);
+  const user = auth?.claims;
   const title = edition?.name ?? siteName();
   return (
     <>
