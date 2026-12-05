@@ -84,7 +84,7 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
         const cols = [valueCol, labelCol, r.parentKey, r.within?.key].filter(Boolean).join(",");
         let q = supabase.from(r.from).select(cols);
         // Only offer things from the edition being viewed. (The list of editions itself is never narrowed.)
-        if (scope && r.from === "v_category_options") q = q.eq("edition_id", scope.id);
+        if (scope && r.from === "categories") q = q.eq("edition_id", scope.id);
         if (scope && SCOPED_BY_CATEGORY.includes(r.from)) q = q.in("category_id", scope.categoryFilter);
         const { data } = await q.order(r.orderBy ?? labelCol).limit(2000);
         // A view can return the same option more than once (a team entered in two categories), so repeats are dropped.
@@ -464,7 +464,7 @@ export function CrudManager({ resourceKey }: { resourceKey: string }) {
         {filterField && (
           <FilterPills options={options[filterField.name] ?? []} value={filter} onChange={setFilter}
             allLabel={`All ${filterField.label.toLowerCase().replace(/y$/, "ie")}s`} label={`Filter by ${filterField.label}`}
-            colors={filterField.ref?.from === "v_category_options" ? categoryColors : {}} />
+            colors={filterField.ref?.from === "categories" ? categoryColors : {}} />
         )}
         {res.editionLink && unlinkedCount > 0 && (
           <FilterPills options={[{ id: UNLINKED, label: `${res.editionLink.unlinkedLabel} (${unlinkedCount})` }]} value={filter} onChange={setFilter}

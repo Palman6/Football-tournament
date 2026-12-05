@@ -140,17 +140,12 @@ export function ScheduleManager() {
 
       {bracketCats.length > 0 && (
         <section className="rounded-lg border border-line bg-surface p-4">
-          <h2 className="font-semibold">Knockout bracket</h2>
-          <p className="mb-3 text-sm text-muted">
-            Create a category&rsquo;s knockout matches in one go. Their teams fill in by themselves: from the group tables once every
-            team has played every other in its group, and from each knockout result as it ends. &ldquo;Update bracket&rdquo; does
-            the same by hand, if a place is still waiting.
-          </p>
+          <h2 className="mb-3 font-semibold">Update knockout bracket</h2>
           <div className="flex flex-wrap gap-2">
             {bracketCats.map((c) => {
               const dot = <span className="h-2.5 w-2.5 rounded-sm" style={{ background: c.badge_color }} aria-hidden />;
               return hasKnockouts(c) ? (
-                <button key={c.id} className="btn btn-ghost" disabled={busy} onClick={() => resolve(c)}>{dot}Update {c.name} bracket</button>
+                <button key={c.id} className="btn btn-ghost" disabled={busy} title="Fill in the teams that can now be decided" onClick={() => resolve(c)}>{dot}{c.name} bracket</button>
               ) : (
                 <button key={c.id} className="btn btn-accent" disabled={busy} aria-expanded={gen?.cat === c.id}
                   onClick={() => { setMessage(null); setGen(gen?.cat === c.id ? null : { cat: c.id, teams: defaultRound(c), third: false }); }}>
