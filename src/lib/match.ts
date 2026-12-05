@@ -55,6 +55,7 @@ export function winnerSide(m: MatchView): "home" | "away" | null {
 /** Live matches first, then upcoming in kick-off order, then results with the latest first. */
 export function upcomingFirst(matches: MatchView[]): MatchView[] {
   const rank = (m: MatchView) => (isLive(m.status) ? 0 : m.status === "finished" ? 3 : m.status === "postponed" ? 2 : 1);
-  const time = (m: MatchView) => new Date(m.planned_kickoff_at).getTime();
+  // A match without a date goes after the dated ones.
+  const time = (m: MatchView) => (m.planned_kickoff_at ? new Date(m.planned_kickoff_at).getTime() : Number.MAX_SAFE_INTEGER);
   return [...matches].sort((a, b) => rank(a) - rank(b) || (rank(a) === 3 ? time(b) - time(a) : time(a) - time(b)));
 }

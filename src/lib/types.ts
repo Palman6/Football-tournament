@@ -36,7 +36,8 @@ export interface MatchView {
   away_entry_id: string | null;
   home_placeholder: string | null;
   away_placeholder: string | null;
-  planned_kickoff_at: string;
+  /** Empty while the date is not decided: shown as "TBD". */
+  planned_kickoff_at: string | null;
   original_kickoff_at: string | null;
   actual_kickoff_at: string | null;
   second_half_started_at: string | null;
@@ -64,7 +65,10 @@ export interface MatchView {
   away_name: string;
   away_short: string | null;
   away_logo: string | null;
-  match_day: string;
+  /** YYYY-MM-DD in tournament time; empty for a match without a date. */
+  match_day: string | null;
+  /** 1 or 2 when the same two teams meet twice in this stage; empty otherwise, or on a database not yet upgraded. */
+  leg?: number | null;
 }
 
 export interface MatchEventView {

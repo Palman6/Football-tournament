@@ -8,9 +8,18 @@ const longDayFmt = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "lo
 const dateFmt = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, day: "numeric", month: "short", year: "numeric" });
 const isoDayFmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
 
-export const fmtTime = (iso: string) => timeFmt.format(new Date(iso));
-export const fmtDay = (iso: string) => dayFmt.format(new Date(iso));
-export const fmtLongDay = (iso: string) => longDayFmt.format(new Date(iso));
+/** Shown wherever a match has no date yet. */
+export const TBD = "TBD";
+export const DATE_TBD = "Date TBD";
+/** In links (?day=tbd) and day tabs: the matches that have no date yet. */
+export const TBD_DAY = "tbd";
+
+// A match can be saved without a date, so the kick-off helpers accept "no date" and say so.
+export const fmtTime = (iso: string | null) => (iso ? timeFmt.format(new Date(iso)) : TBD);
+export const fmtDay = (iso: string | null) => (iso ? dayFmt.format(new Date(iso)) : DATE_TBD);
+export const fmtLongDay = (iso: string | null) => (iso ? longDayFmt.format(new Date(iso)) : DATE_TBD);
+/** "Sat 5 Dec · 10:00 AM", or "Date TBD". */
+export const fmtKickoff = (iso: string | null) => (iso ? `${fmtDay(iso)} · ${fmtTime(iso)}` : DATE_TBD);
 export const fmtDate = (iso: string) => dateFmt.format(new Date(iso));
 
 /** YYYY-MM-DD in tournament time */
@@ -44,7 +53,8 @@ export function ageOn(dob: string | null, on: Date = new Date()) {
 export const matchLength = (m: { half_length_minutes: number }) =>
   `${m.half_length_minutes * 2} min (2 × ${m.half_length_minutes})`;
 
-export function relativeMinutes(iso: string, now = Date.now()) {
+export function relativeMinutes(iso: string | null, now = Date.now()) {
+  if (!iso) return "";
   const mins = Math.round((new Date(iso).getTime() - now) / 60000);
   if (mins <= 0) return "due now";
   if (mins < 60) return `in ${mins} min`;
@@ -52,6 +62,10 @@ export function relativeMinutes(iso: string, now = Date.now()) {
   const m = mins % 60;
   return m ? `in ${h} h ${m} min` : `in ${h} h`;
 }
+
+/** "1st leg" / "2nd leg" for a match that is one of two between the same teams; nothing otherwise. */
+export const legLabel = (m: { leg?: number | null }) =>
+  m.leg ? `${m.leg}${["th", "st", "nd", "rd"][m.leg] ?? "th"} leg` : null;
 
 export const STAGE_LABEL: Record<string, string> = {
   group: "Group stage",

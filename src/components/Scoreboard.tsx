@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { TeamBadge } from "./TeamBadge";
 import { LiveMinute } from "./LiveMinute";
-import { fmtLongDay, fmtTime, STAGE_LABEL } from "@/lib/format";
+import { fmtDay, fmtLongDay, fmtTime, legLabel, STAGE_LABEL } from "@/lib/format";
 import { isLive, statusLabel } from "@/lib/match";
 import type { MatchView } from "@/lib/types";
 
@@ -26,7 +26,7 @@ function PitchLines() {
 export function Scoreboard({ m, linked = true }: { m: MatchView; linked?: boolean }) {
   const live = isLive(m.status);
   const started = live || m.status === "finished";
-  const stage = m.stage === "group" ? (m.group_name ?? "Group stage") : STAGE_LABEL[m.stage];
+  const stage = [m.stage === "group" ? (m.group_name ?? "Group stage") : STAGE_LABEL[m.stage], legLabel(m)].filter(Boolean).join(", ");
 
   const side = (s: "home" | "away") => {
     const name = s === "home" ? m.home_name : m.away_name;
@@ -35,13 +35,13 @@ export function Scoreboard({ m, linked = true }: { m: MatchView; linked?: boolea
     const inner = (
       <>
         <TeamBadge name={name} logo={logo} size="lg" />
-        <span className="font-display text-lg font-semibold leading-tight sm:text-2xl">{name}</span>
+        <span className="w-full break-words font-display text-lg font-semibold leading-tight sm:text-2xl">{name}</span>
       </>
     );
     return teamId && !linked ? (
-      <Link href={`/teams/${teamId}`} className="flex flex-1 flex-col items-center gap-2 text-center hover:underline">{inner}</Link>
+      <Link href={`/teams/${teamId}`} className="flex min-w-0 flex-1 flex-col items-center gap-2 text-center hover:underline">{inner}</Link>
     ) : (
-      <div className="flex flex-1 flex-col items-center gap-2 text-center">{inner}</div>
+      <div className="flex min-w-0 flex-1 flex-col items-center gap-2 text-center">{inner}</div>
     );
   };
 
@@ -49,11 +49,13 @@ export function Scoreboard({ m, linked = true }: { m: MatchView; linked?: boolea
     <div className="relative overflow-hidden rounded-xl bg-pitch text-pitch-ink">
       <PitchLines />
       <div className="relative px-4 pb-6 pt-4 sm:px-8">
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <span className="inline-flex items-center gap-2 font-medium">
-            <span aria-hidden className="h-2.5 w-2.5 rounded-sm ring-1 ring-white/40" style={{ background: m.badge_color }} />
-            {m.category_name}
-            <span className="opacity-60">{stage}</span>
+        {/* On a phone the category uses its short name and the date its short form, so each stays on one line. */}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+          <span className="inline-flex min-w-0 items-center gap-2 font-medium">
+            <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-sm ring-1 ring-white/40" style={{ background: m.badge_color }} />
+            <span className="whitespace-nowrap sm:hidden">{m.category_short ?? m.category_name}</span>
+            <span className="hidden whitespace-nowrap sm:inline">{m.category_name}</span>
+            <span className="whitespace-nowrap opacity-60">{stage}</span>
           </span>
           {live ? (
             <span className="inline-flex items-center gap-2 rounded-full bg-saffron px-3 py-1 font-semibold text-saffron-ink">
@@ -61,13 +63,20 @@ export function Scoreboard({ m, linked = true }: { m: MatchView; linked?: boolea
               <LiveMinute {...m} />
             </span>
           ) : (
-            <span className="opacity-80">{statusLabel(m) || fmtLongDay(m.planned_kickoff_at)}</span>
+            <span className="whitespace-nowrap opacity-80">
+              {statusLabel(m) || (
+                <>
+                  <span className="sm:hidden">{fmtDay(m.planned_kickoff_at)}</span>
+                  <span className="hidden sm:inline">{fmtLongDay(m.planned_kickoff_at)}</span>
+                </>
+              )}
+            </span>
           )}
         </div>
 
         <div className="mt-5 flex items-start gap-2 sm:gap-6">
           {side("home")}
-          <div className="flex min-w-[7.5rem] flex-col items-center pt-2 sm:min-w-[11rem]">
+          <div className="flex min-w-[7.5rem] shrink-0 flex-col items-center pt-2 sm:min-w-[11rem]">
             {started ? (
               <div className="font-display text-6xl font-bold leading-none tabular sm:text-8xl" aria-live="polite">
                 {m.home_score}
@@ -75,7 +84,8 @@ export function Scoreboard({ m, linked = true }: { m: MatchView; linked?: boolea
                 {m.away_score}
               </div>
             ) : (
-              <div className="font-display text-5xl font-bold leading-none tabular sm:text-7xl">
+              // One line always: "12:00 PM" is sized to fit between the two teams on a phone.
+              <div className="whitespace-nowrap pt-3 font-display text-4xl font-bold leading-none tabular sm:pt-0 sm:text-7xl">
                 {fmtTime(m.planned_kickoff_at)}
               </div>
             )}

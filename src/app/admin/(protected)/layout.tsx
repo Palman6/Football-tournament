@@ -12,10 +12,16 @@ export const metadata: Metadata = { title: "Admin", robots: { index: false } };
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect("/admin/login");
+  const { data: auth } = await supabase.auth.getClaims();
+  if (!auth?.claims) redirect("/admin/login");
+  const user = { id: auth.claims.sub, email: auth.claims.email };
 
-  const { data: admin } = await supabase.from("admins").select("user_id").eq("user_id", user.id).maybeSingle();
+  // Asked for together: the admin check, the edition being worked on, and the list for the switcher.
+  const [{ data: admin }, edition, editions] = await Promise.all([
+    supabase.from("admins").select("user_id").eq("user_id", user.id).maybeSingle(),
+    getSelectedEdition().catch(() => null),
+    getEditions().catch(() => []),
+  ]);
   if (!admin) {
     return (
       <main className="mx-auto max-w-lg px-4 py-20">
@@ -29,7 +35,6 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     );
   }
 
-  const [edition, editions] = await Promise.all([getSelectedEdition().catch(() => null), getEditions().catch(() => [])]);
   const title = edition?.name ?? siteName();
 
   return (

@@ -1,14 +1,11 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
-import { STAGE_LABEL } from "@/lib/format";
 import type { Category, MatchView, StandingRow } from "@/lib/types";
 import { CategoryTabs } from "@/components/CategoryTabs";
 import { StandingsTable } from "@/components/StandingsTable";
-import { MatchList } from "@/components/MatchRow";
+import { Bracket } from "@/components/Bracket";
 import { LiveRefresher } from "@/components/LiveRefresher";
 import { Empty, PageTitle, SectionHeading } from "@/components/ui";
-
-const STAGE_ORDER = ["round_of_16", "quarter_final", "semi_final", "third_place", "final"];
 
 /** The standings of one category: group tables, the overall table and the knockouts. Used by the public
     Standings page and by the admin's, which shows the edition chosen in the admin header. */
@@ -22,7 +19,7 @@ export async function StandingsView({ categories, category, view, basePath }: {
   const supabase = await createClient();
   const [{ data: rowData }, { data: koData }] = await Promise.all([
     supabase.from("v_standings").select("*").eq("category_id", category.id),
-    supabase.from("v_matches").select("*").eq("category_id", category.id).order("planned_kickoff_at"),
+    supabase.from("v_matches").select("*").eq("category_id", category.id).order("planned_kickoff_at").order("created_at"),
   ]);
   const rows = (rowData as StandingRow[]) ?? [];
   const matches = (koData as MatchView[]) ?? [];
@@ -38,7 +35,8 @@ export async function StandingsView({ categories, category, view, basePath }: {
   const groupQualify = Math.max(0, ...placeholders.map((p) => /^[A-Z]+(\d+)$/i.exec(p)?.[1]).filter(Boolean).map(Number));
   const overallQualify = Math.max(0, ...placeholders.map((p) => /^P(\d+)$/i.exec(p)?.[1]).filter(Boolean).map(Number));
 
-  const stages = STAGE_ORDER.filter((s) => knockouts.some((m) => m.stage === s));
+  // In the admin a match opens its live control; on the public site, its match page.
+  const admin = basePath.startsWith("/admin");
   const viewHref = (v?: string) => `${basePath}?cat=${category.id}${v ? `&view=${v}` : ""}`;
 
   return (
@@ -71,7 +69,8 @@ export async function StandingsView({ categories, category, view, basePath }: {
           ) : (
             <div className="grid gap-6 lg:grid-cols-2">
               {groups.map(([gid, g]) => (
-                <div key={gid}>
+                // min-w-0: a wide table scrolls inside its own box instead of stretching the whole page.
+                <div key={gid} className="min-w-0">
                   <h2 className="mb-2 font-display text-2xl font-semibold">{g.name ?? `Group ${g.code}`}</h2>
                   <StandingsTable rows={rows.filter((r) => (r.group_id ?? "none") === gid)} qualifyCount={groupQualify} matches={matches} compact />
                 </div>
@@ -86,17 +85,11 @@ export async function StandingsView({ categories, category, view, basePath }: {
         </section>
       )}
 
-      {stages.length > 0 && (
-        <section>
+      {knockouts.length > 0 && (
+        // min-w-0: the bracket scrolls sideways inside its own box instead of stretching the page.
+        <section className="min-w-0">
           <SectionHeading>Knockouts</SectionHeading>
-          <div className="space-y-5">
-            {stages.map((s) => (
-              <div key={s}>
-                <h3 className="mb-2 font-medium text-muted">{STAGE_LABEL[s]}</h3>
-                <MatchList matches={knockouts.filter((m) => m.stage === s)} showCategory={false} />
-              </div>
-            ))}
-          </div>
+          <Bracket matches={knockouts} matchHref={(m) => (admin ? `/admin/live/${m.id}` : `/matches/${m.id}`)} />
         </section>
       )}
     </div>

@@ -2,19 +2,21 @@ import { cache } from "react";
 import { cookies } from "next/headers";
 import { createClient } from "./supabase/server";
 import { EDITION_COOKIE, resolveEdition } from "./edition";
-import type { Category, Edition, MatchEventView, MatchView } from "./types";
+import type { Edition, MatchEventView, MatchView } from "./types";
 
 /**
  * Public site: always the edition marked current (never the admin's header choice).
  * The header and the page both ask for it, so the answer is kept for the length of one page view.
  */
-export const getCurrentEdition = cache(async (): Promise<Edition | null> => resolveEdition(await createClient()));
+const getCurrent = cache(async () => resolveEdition(await createClient()));
+export const getCurrentEdition = async (): Promise<Edition | null> => (await getCurrent())?.edition ?? null;
 
-/** Admin: the edition picked in the admin header, or by default the one marked current. */
-export async function getSelectedEdition(): Promise<Edition | null> {
+/** Admin: the edition picked in the admin header (or by default the one marked current), with its categories. */
+export const getSelected = cache(async () => {
   const supabase = await createClient();
   return resolveEdition(supabase, (await cookies()).get(EDITION_COOKIE)?.value);
-}
+});
+export const getSelectedEdition = async (): Promise<Edition | null> => (await getSelected())?.edition ?? null;
 
 /** All editions, newest first, for the admin header switcher. */
 export async function getEditions(): Promise<Pick<Edition, "id" | "name">[]> {
@@ -23,16 +25,11 @@ export async function getEditions(): Promise<Pick<Edition, "id" | "name">[]> {
   return (data as Pick<Edition, "id" | "name">[]) ?? [];
 }
 
-export const getCategories = cache(async (editionId: string): Promise<Category[]> => {
-  const supabase = await createClient();
-  const { data } = await supabase.from("categories").select("*").eq("edition_id", editionId).order("sort_order");
-  return (data as Category[]) ?? [];
-});
-
 /** Current edition, its categories, and the category chosen with ?cat= (or the first). */
 export async function getContext(cat?: string) {
-  const edition = await getCurrentEdition();
-  const categories = edition ? await getCategories(edition.id) : [];
+  const found = await getCurrent();
+  const edition = found?.edition ?? null;
+  const categories = found?.categories ?? [];
   const category = categories.find((c) => c.id === cat) ?? categories[0] ?? null;
   return { edition, categories, category };
 }

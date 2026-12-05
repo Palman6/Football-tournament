@@ -1,34 +1,55 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
-import { getSelectedEdition } from "@/lib/data";
-import { fmtTime, localDay } from "@/lib/format";
+import { getSelected } from "@/lib/data";
+import { localDay } from "@/lib/format";
+import { isLive } from "@/lib/match";
 import type { MatchView } from "@/lib/types";
-import { MatchTitle } from "@/components/admin/MatchTitle";
+import { MatchRow } from "@/components/MatchRow";
 
 export default async function AdminDashboard() {
   const supabase = await createClient();
-  const edition = await getSelectedEdition();
+  const found = await getSelected();
+  const edition = found?.edition ?? null;
+  const categoryIds = (found?.categories ?? []).map((c) => c.id);
+  const catCount = categoryIds.length;
 
   // Everything counted here belongs to the edition being viewed: teams and players of other editions don't count.
   const edId = edition?.id as string | undefined;
-  const [catRes, matchesRes, entryRes] = await Promise.all([
-    edId ? supabase.from("categories").select("id").eq("edition_id", edId) : Promise.resolve({ data: [] }),
-    edId ? supabase.from("v_matches").select("*").eq("edition_id", edId).order("planned_kickoff_at") : Promise.resolve({ data: [] }),
+  const [matchesRes, entryRes, currentRes, squadRes] = await Promise.all([
+    edId ? supabase.from("v_matches").select("*").eq("edition_id", edId).order("planned_kickoff_at").order("created_at") : Promise.resolve({ data: [] }),
     edId ? supabase.from("v_entries").select("id", { count: "exact", head: true }).eq("edition_id", edId) : Promise.resolve({ count: 0 }),
+    supabase.from("editions").select("id", { count: "exact", head: true }).eq("is_current", true),
+    catCount ? supabase.from("v_squads").select("id", { count: "exact", head: true }).in("category_id", categoryIds) : Promise.resolve({ count: 0 }),
   ]);
   // With no edition marked current, the public site falls back to the newest one. Say so, so it gets marked.
-  const noneCurrent = !!edition && ((await supabase.from("editions").select("id", { count: "exact", head: true }).eq("is_current", true)).count ?? 0) === 0;
-  const categoryIds = ((catRes.data ?? []) as { id: string }[]).map((c) => c.id);
-  const catCount = categoryIds.length;
+  const noneCurrent = !!edition && (currentRes.count ?? 0) === 0;
   const matches = (matchesRes.data as MatchView[]) ?? [];
   const entryCount = entryRes.count ?? 0;
-  const squadCount = catCount
-    ? (await supabase.from("v_squads").select("id", { count: "exact", head: true }).in("category_id", categoryIds)).count ?? 0
-    : 0;
+  const squadCount = squadRes.count ?? 0;
 
   const live = matches.filter((m) => m.status === "live" || m.status === "half_time");
   const today = matches.filter((m) => m.match_day === localDay());
   const next = matches.find((m) => m.status === "scheduled" || m.status === "delayed");
+
+  // The matches that need the admin now: every live one, or else the next to kick off.
+  const focus = live.length ? live : next ? [next] : [];
+
+  /** The same card visitors see, leading to the match's live control. Only the match to run now carries the button. */
+  const card = (m: MatchView) => {
+    const now = focus.includes(m);
+    return (
+      <MatchRow
+        key={m.id}
+        m={m}
+        href={`/admin/live/${m.id}`}
+        footer={now && (
+          <span className="flex justify-center">
+            <span className="btn btn-accent px-4 py-1.5 text-sm">Open live control</span>
+          </span>
+        )}
+      />
+    );
+  };
 
   const steps = [
     { done: !!edition, label: "Create the edition and mark it current", href: "/admin/editions" },
@@ -56,25 +77,13 @@ export default async function AdminDashboard() {
         </p>
       )}
 
-      {live.length > 0 && (
-        <section className="space-y-2">
-          {live.map((m) => (
-            <Link key={m.id} href={`/admin/live/${m.id}`} className="flex items-center gap-4 rounded-xl bg-pitch px-5 py-4 text-pitch-ink">
-              <span className="rounded-full bg-saffron px-3 py-1 text-sm font-semibold text-saffron-ink">Live now</span>
-              <span className="min-w-0 flex-1 font-display text-2xl font-semibold"><MatchTitle m={m} size="md" /></span>
-              <span className="font-medium">Open live control</span>
-            </Link>
-          ))}
+      {/* The match to run next, when it is not already in today's list below. */}
+      {focus.filter((m) => !today.includes(m)).map((m) => (
+        <section key={m.id}>
+          <h2 className="mb-2 font-display text-2xl font-semibold">{isLive(m.status) ? "Live now" : "Next up"}</h2>
+          {card(m)}
         </section>
-      )}
-
-      {!live.length && next && (
-        <Link href={`/admin/live/${next.id}`} className="flex flex-wrap items-center gap-4 rounded-xl border border-line bg-surface px-5 py-4">
-          <span className="text-sm text-muted">Next up, {fmtTime(next.planned_kickoff_at)}</span>
-          <span className="min-w-0 flex-1 font-display text-2xl font-semibold"><MatchTitle m={next} size="md" /></span>
-          <span className="btn btn-accent">Open live control</span>
-        </Link>
-      )}
+      ))}
 
       {!setupDone && (
         <section className="rounded-xl border border-line bg-surface p-5">
@@ -97,20 +106,7 @@ export default async function AdminDashboard() {
           <h2 className="font-display text-2xl font-semibold">Today</h2>
           <Link href="/admin/schedule" className="text-sm font-medium text-pitch underline-offset-4 hover:underline dark:text-saffron">Full schedule</Link>
         </div>
-        {today.length ? (
-          <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
-            {today.map((m) => (
-              <li key={m.id}>
-                <Link href={`/admin/live/${m.id}`} className="flex items-center gap-4 px-4 py-2.5 hover:bg-paper">
-                  <span className="w-20 shrink-0 whitespace-nowrap font-display text-lg font-semibold tabular">{fmtTime(m.planned_kickoff_at)}</span>
-                  <span className="h-2.5 w-2.5 rounded-sm" style={{ background: m.badge_color }} aria-hidden />
-                  <span className="min-w-0 flex-1"><MatchTitle m={m} /></span>
-                  <span className="text-xs text-muted">{m.status === "finished" ? "FT" : m.status === "scheduled" ? "" : m.status.replace("_", "-")}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ) : <p className="text-sm text-muted">No matches today.</p>}
+        {today.length ? <div className="space-y-3">{today.map(card)}</div> : <p className="text-sm text-muted">No matches today.</p>}
       </section>
     </div>
   );

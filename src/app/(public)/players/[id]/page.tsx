@@ -29,18 +29,17 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 
 export default async function PlayerPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const player = await getPlayer(id);
-  if (!player) notFound();
-
-  const edition = await getCurrentEdition();
   const supabase = await createClient();
-  const [{ data: squadData }, { data: evData }, { data: astData }] = await Promise.all([
+  const [player, edition, { data: squadData }, { data: evData }, { data: astData }] = await Promise.all([
+    getPlayer(id),
+    getCurrentEdition(),
     supabase.from("squad_entries")
       .select("id,jersey_no,is_captain,team_entry_id,entry:team_entries(id,team:teams(id,name,logo_url),category:categories(id,name,edition_id,badge_color))")
       .eq("player_id", id),
     supabase.from("v_match_events").select("*").eq("player_id", id),
     supabase.from("v_match_events").select("*").eq("assist_player_id", id),
   ]);
+  if (!player) notFound();
   const squads = ((squadData as unknown as SquadRow[]) ?? []).filter((s) => s.entry?.category?.edition_id === edition?.id);
   const events = (evData as MatchEventView[]) ?? [];
   const assistEvents = (astData as MatchEventView[]) ?? [];
@@ -59,7 +58,7 @@ export default async function PlayerPage({ params }: { params: Promise<{ id: str
 
   const age = ageOn(player.dob);
   const primary = squads[0];
-  const timeline = [...matches.values()].sort((a, b) => a.planned_kickoff_at.localeCompare(b.planned_kickoff_at));
+  const timeline = [...matches.values()].sort((a, b) => (a.planned_kickoff_at ?? "").localeCompare(b.planned_kickoff_at ?? ""));
 
   const describe = (m: MatchView) => {
     const mine = events.filter((e) => e.match_id === m.id);

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { CategoryBadge } from "./CategoryBadge";
 import { TeamBadge } from "./TeamBadge";
 import { LiveMinute } from "./LiveMinute";
-import { fmtDay, fmtTime, matchLength, STAGE_LABEL } from "@/lib/format";
+import { fmtDay, fmtKickoff, fmtTime, legLabel, matchLength, STAGE_LABEL } from "@/lib/format";
 import { isLive, statusLabel, winnerSide } from "@/lib/match";
 import type { MatchEventView, MatchView } from "@/lib/types";
 
@@ -37,16 +37,23 @@ export function MatchRow({
   m,
   showCategory = true,
   events,
+  href = `/matches/${m.id}`,
+  footer,
 }: {
   m: MatchView;
   showCategory?: boolean;
   events?: MatchEventView[];
+  /** Where the card leads. The admin points it at the match's live control. null: the card is not a link (its footer holds the buttons). */
+  href?: string | null;
+  /** Shown along the bottom of the card, under the teams. */
+  footer?: React.ReactNode;
 }) {
   const live = isLive(m.status);
   const started = live || m.status === "finished";
   const winner = winnerSide(m);
   const moved = m.original_kickoff_at && m.original_kickoff_at !== m.planned_kickoff_at;
-  const stage = m.stage === "group" ? (m.group_code ? `Group ${m.group_code}` : null) : STAGE_LABEL[m.stage];
+  const stageName = m.stage === "group" ? (m.group_code ? `Group ${m.group_code}` : null) : STAGE_LABEL[m.stage];
+  const stage = [stageName, legLabel(m)].filter(Boolean).join(", ") || null;
 
   // An own goal is recorded against the scorer's team, but shown on the side it counted for.
   const sideOf = (e: MatchEventView) => {
@@ -97,13 +104,9 @@ export function MatchRow({
     <span className={`${pill} bg-pitch/10 text-pitch dark:bg-saffron/15 dark:text-saffron`}>Upcoming</span>
   );
 
-  return (
-    <Link
-      href={`/matches/${m.id}`}
-      className={`block overflow-hidden rounded-xl border bg-surface shadow-sm transition-shadow hover:shadow-md ${
-        live ? "border-saffron ring-1 ring-saffron" : "border-line"
-      }`}
-    >
+  const box = `block overflow-hidden rounded-xl border bg-surface shadow-sm ${live ? "border-saffron ring-1 ring-saffron" : "border-line"}`;
+  const body = (
+    <>
       <div
         className="flex items-center justify-between gap-3 px-4 py-2 sm:px-6"
         style={{ background: `color-mix(in oklab, ${m.badge_color} 12%, var(--surface))`, borderTop: `3px solid ${m.badge_color}` }}
@@ -131,7 +134,7 @@ export function MatchRow({
                 {m.home_penalties != null && m.away_penalties != null && (
                   <span className="text-xs text-muted">Penalties {m.home_penalties}-{m.away_penalties}</span>
                 )}
-                <span className="text-xs text-muted">{fmtDay(m.planned_kickoff_at)} · {fmtTime(m.planned_kickoff_at)}</span>
+                <span className="text-xs text-muted">{fmtKickoff(m.planned_kickoff_at)}</span>
                 <span className="text-xs text-muted">{matchLength(m)}</span>
               </>
             ) : (
@@ -163,8 +166,15 @@ export function MatchRow({
             </ul>
           </div>
         )}
+
+        {footer && <div className="mt-5">{footer}</div>}
       </div>
-    </Link>
+    </>
+  );
+  return href ? (
+    <Link href={href} className={`${box} transition-shadow hover:shadow-md`}>{body}</Link>
+  ) : (
+    <div className={box}>{body}</div>
   );
 }
 

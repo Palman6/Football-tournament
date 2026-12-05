@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { getContext, getEventsByMatch } from "@/lib/data";
 import { createClient } from "@/lib/supabase/server";
-import { fmtMatchDay, localDay } from "@/lib/format";
+import { fmtMatchDay, localDay, TBD_DAY } from "@/lib/format";
 import { upcomingFirst } from "@/lib/match";
 import type { MatchView } from "@/lib/types";
 import { CategoryTabs } from "@/components/CategoryTabs";
@@ -18,17 +18,19 @@ export default async function MatchesPage({ searchParams }: { searchParams: Prom
   if (!edition) return <Empty title="No tournament yet" />;
 
   const supabase = await createClient();
-  let q = supabase.from("v_matches").select("*").eq("edition_id", edition.id).order("planned_kickoff_at");
+  let q = supabase.from("v_matches").select("*").eq("edition_id", edition.id).order("planned_kickoff_at").order("created_at");
   if (sp.cat) q = q.eq("category_id", sp.cat);
   const { data } = await q;
   const matches = (data as MatchView[]) ?? [];
 
-  const days = [...new Set(matches.map((m) => m.match_day))];
+  // Matches without a date get a tab of their own, after the days.
+  const dated = [...new Set(matches.map((m) => m.match_day).filter((d): d is string => !!d))];
+  const days = matches.some((m) => !m.match_day) ? [...dated, TBD_DAY] : dated;
   const today = localDay();
   const day =
     (sp.day && days.includes(sp.day) && sp.day) ||
-    (days.includes(today) ? today : days.find((d) => d > today) ?? days[days.length - 1]);
-  const dayMatches = upcomingFirst(matches.filter((m) => m.match_day === day));
+    (dated.includes(today) ? today : dated.find((d) => d > today) ?? dated[dated.length - 1] ?? days[0]);
+  const dayMatches = upcomingFirst(matches.filter((m) => (m.match_day ?? TBD_DAY) === day));
   const events = await getEventsByMatch(dayMatches);
 
   return (
@@ -55,8 +57,8 @@ export default async function MatchesPage({ searchParams }: { searchParams: Prom
                         active ? "border-pitch dark:border-saffron" : "border-transparent text-muted hover:text-ink"
                       }`}
                     >
-                      <span className="block font-display text-lg font-semibold leading-tight">Day {i + 1}</span>
-                      <span className="block text-xs">{d === today ? "Today" : fmtMatchDay(d)}</span>
+                      <span className="block font-display text-lg font-semibold leading-tight">{d === TBD_DAY ? "TBD" : `Day ${i + 1}`}</span>
+                      <span className="block text-xs">{d === TBD_DAY ? "No date yet" : d === today ? "Today" : fmtMatchDay(d)}</span>
                     </Link>
                   </li>
                 );
@@ -70,7 +72,7 @@ export default async function MatchesPage({ searchParams }: { searchParams: Prom
         {dayMatches.length ? (
           <>
             <p className="mb-3 text-sm text-muted">
-              {fmtMatchDay(day)}, {dayMatches.length} {dayMatches.length === 1 ? "match" : "matches"}
+              {day === TBD_DAY ? "Date to be decided" : fmtMatchDay(day!)}, {dayMatches.length} {dayMatches.length === 1 ? "match" : "matches"}
             </p>
             <MatchList matches={dayMatches} showCategory={!sp.cat} events={events} />
           </>

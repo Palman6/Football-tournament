@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getContext, getEventsByMatch } from "@/lib/data";
 import { createClient } from "@/lib/supabase/server";
-import { fmtDate, fmtLongDay, fmtTime, localDay, relativeMinutes } from "@/lib/format";
+import { fmtDate, fmtLongDay, fmtTime, localDay, relativeMinutes, TBD_DAY } from "@/lib/format";
 import { upcomingFirst } from "@/lib/match";
 import type { MatchView, NewsItem } from "@/lib/types";
 import { Scoreboard } from "@/components/Scoreboard";
@@ -20,7 +20,7 @@ export default async function HomePage() {
 
   const supabase = await createClient();
   const [{ data: matchData }, { data: newsData }] = await Promise.all([
-    supabase.from("v_matches").select("*").eq("edition_id", edition.id).order("planned_kickoff_at"),
+    supabase.from("v_matches").select("*").eq("edition_id", edition.id).order("planned_kickoff_at").order("created_at"),
     supabase.from("news").select("*").eq("edition_id", edition.id).order("published_at", { ascending: false }).limit(3),
   ]);
   const matches = (matchData as MatchView[]) ?? [];
@@ -80,8 +80,8 @@ export default async function HomePage() {
         </section>
       ) : nextDay.length > 0 ? (
         <section>
-          <SectionHeading href={`/matches?day=${next!.match_day}`} linkText="Full schedule">
-            {fmtLongDay(next!.planned_kickoff_at)}
+          <SectionHeading href={`/matches?day=${next!.match_day ?? TBD_DAY}`} linkText="Full schedule">
+            {next!.planned_kickoff_at ? fmtLongDay(next!.planned_kickoff_at) : "Still to be scheduled"}
           </SectionHeading>
           <MatchList matches={nextDay} events={events} />
         </section>

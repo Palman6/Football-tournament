@@ -10,6 +10,8 @@ import { CategoryBadge } from "@/components/CategoryBadge";
 import { errorText } from "./CrudManager";
 import { ImageField, removeMedia } from "./ImageField";
 import { FilterPills } from "./FilterPills";
+import { Pager, usePaged } from "@/components/Pager";
+import { PAGE_SIZE } from "@/lib/stats";
 
 type Team = {
   id: string; name: string; short_name: string | null; logo_url: string | null; home_town: string | null;
@@ -84,6 +86,8 @@ export function TeamsManager() {
     if (view && view !== LOOSE && !entriesByTeam[t.id]!.some((e) => e.category_id === view)) return false;
     return !term || `${t.name} ${t.short_name ?? ""} ${t.home_town ?? ""}`.toLowerCase().includes(term);
   });
+  // Ten teams at a time. A new search or filter starts again from the first page.
+  const paged = usePaged(visible, `${view}|${search}`);
 
   function startDraft() {
     setFormError(null);
@@ -167,7 +171,7 @@ export function TeamsManager() {
         </p>
       ) : (
         <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
-          {visible.map((t) => {
+          {paged.shown.map((t) => {
             const teamEntries = (entriesByTeam[t.id] ?? []).filter((e) => view === LOOSE || !view || e.category_id === view);
             return (
               <li key={t.id}>
@@ -195,7 +199,8 @@ export function TeamsManager() {
           })}
         </ul>
       )}
-      <p className="mt-2 text-xs text-muted">{visible.length} shown</p>
+      <Pager page={paged.page} total={visible.length} onPage={paged.setPage} />
+      {visible.length <= PAGE_SIZE && <p className="mt-2 text-xs text-muted">{visible.length} shown</p>}
 
       {draft && (
         <div className="fixed inset-0 z-40 flex justify-end bg-black/40" onClick={() => !saving && closeDraft()}>
