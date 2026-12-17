@@ -24,7 +24,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   return { title: t?.name ?? "Team" };
 }
 
-const POS_ORDER = ["GK", "DF", "MF", "FW"];
+const POS_ORDER = Object.keys(POSITION_LABEL);
 
 export default async function TeamPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ cat?: string }> }) {
   const { id } = await params;
@@ -102,7 +102,7 @@ export default async function TeamPage({ params, searchParams }: { params: Promi
         </nav>
       )}
 
-      {team.bio && team.bio !== "Demo team" && <p className="max-w-prose leading-relaxed">{team.bio}</p>}
+      {team.bio && team.bio !== "Demo team" && <p className="leading-relaxed">{team.bio}</p>}
 
       {!entry ? (
         <Empty title="Not entered in this tournament" />

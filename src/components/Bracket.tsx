@@ -17,23 +17,25 @@ const ROUND_ORDER = ["round_of_16", "quarter_final", "semi_final", "final"];
  * The knockout rounds as columns, first round on the left and the final on the right.
  * `linked` is true when the order was read from the matches themselves ("W:SF1" in the final names the
  * semi-final that feeds it): only then is each pair known to sit next to each other, so only then are
- * the connecting lines drawn.
+ * the connecting lines drawn. A place in a column is empty (null) where a team skipped that round: in a
+ * 5-team knockout only one quarter-final is played, and it must still sit level with the semi-final it feeds.
  */
-function buildRounds(matches: MatchView[]): { rounds: MatchView[][]; linked: boolean } {
+function buildRounds(matches: MatchView[]): { rounds: (MatchView | null)[][]; linked: boolean } {
   const byCode = new Map(matches.filter((m) => m.code).map((m) => [m.code!.trim().toUpperCase(), m]));
   const feeder = (placeholder: string | null) => {
     const code = /^W:(.+)$/i.exec(placeholder?.trim() ?? "")?.[1];
-    return code ? byCode.get(code.toUpperCase()) : undefined;
+    return (code && byCode.get(code.toUpperCase())) || null;
   };
   const finals = matches.filter((m) => m.stage === "final");
   if (finals.length === 1) {
-    const rounds = [finals];
+    const rounds: (MatchView | null)[][] = [finals];
     for (;;) {
-      const before = rounds[0]!.flatMap((m) => [feeder(m.home_placeholder), feeder(m.away_placeholder)]);
-      if (before.some((m) => !m) || new Set(before).size !== before.length) break;
-      rounds.unshift(before as MatchView[]);
+      const before = rounds[0]!.flatMap((m) => (m ? [feeder(m.home_placeholder), feeder(m.away_placeholder)] : [null, null]));
+      const found = before.filter((m) => m);
+      if (!found.length || new Set(found).size !== found.length) break;
+      rounds.unshift(before);
     }
-    if (rounds.flat().length === matches.length) return { rounds, linked: true };
+    if (rounds.flat().filter((m) => m).length === matches.length) return { rounds, linked: true };
   }
   // A bracket typed in by hand without match codes: show each round in the order it was given.
   return {
@@ -143,15 +145,20 @@ export function Bracket({ matches, matchHref }: { matches: MatchView[]; matchHre
           <div className="flex w-max">
             {rounds.map((round, r) => (
               <div key={r} className="flex flex-col">
-                <h3 className="mb-2 w-40 text-sm font-medium text-muted sm:w-48">{ROUND_TITLE[round[0]!.stage]}</h3>
-                <ol className="flex flex-1 flex-col">
+                <h3 className="mb-2 w-40 text-sm font-medium text-muted sm:w-48">{ROUND_TITLE[round.find((m) => m)!.stage]}</h3>
+                {/* Equal rows: every place in a column is as tall as the others, so a pair's shared edge is level with the next round's match. */}
+                <ol className="grid flex-1 auto-rows-fr">
                   {round.map((m, i) => {
                     const last = r === rounds.length - 1;
+                    // An empty place keeps its share of the column, so the matches around it stay level with the next round.
+                    if (!m) return <li key={`empty-${i}`} aria-hidden className={last && !final ? "" : "pr-6"}><span className="block w-40 sm:w-48" /></li>;
+                    // The line in from the left is only drawn when an earlier match feeds this one.
+                    const fed = r > 0 && (rounds[r - 1]![2 * i] || rounds[r - 1]![2 * i + 1]);
                     const lines = linked
-                      ? `${LINE} ${last ? "" : i % 2 === 0 ? OUT_TOP : OUT_BOTTOM} ${r > 0 ? IN : ""}`
+                      ? `${LINE} ${last ? "" : i % 2 === 0 ? OUT_TOP : OUT_BOTTOM} ${fed ? IN : ""}`
                       : "";
                     return (
-                      <li key={m.id} className={`relative flex flex-1 items-center py-2 ${last && !final ? "" : "pr-6"} ${lines}`}>
+                      <li key={m.id} className={`relative flex items-center py-2 ${last && !final ? "" : "pr-6"} ${lines}`}>
                         <BracketMatch m={m} href={matchHref(m)} />
                       </li>
                     );

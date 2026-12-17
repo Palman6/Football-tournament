@@ -316,6 +316,7 @@ function SquadSection({
 }) {
   const supabase = createClient();
   const [error, setError] = useState<string | null>(null);
+  const [edit, setEdit] = useState<SquadView | null>(null);
 
   const run = async (op: PromiseLike<{ error: { message?: string; code?: string } | null }>) => {
     setError(null);
@@ -363,26 +364,30 @@ function SquadSection({
                 <th scope="col" className="w-24 px-4 py-2.5 font-semibold">Shirt</th>
                 <th scope="col" className="py-2.5 font-semibold">Player</th>
                 <th scope="col" className="hidden px-2 py-2.5 font-semibold sm:table-cell">Position</th>
-                <th scope="col" className="w-20 px-2 py-2.5 text-center font-semibold">Captain</th>
-                <th className="w-24 px-4 py-2.5"><span className="sr-only">Actions</span></th>
+                <th scope="col" className="hidden w-20 px-2 py-2.5 text-center font-semibold sm:table-cell">Captain</th>
+                <th scope="col" className="w-24 px-4 py-2.5 text-right font-semibold">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
               {squad.map((s) => (
                 <tr key={s.id} className={TABLE_STRIPE}>
-                  <td className="px-4 py-2">
-                    <input type="number" min={0} className="field w-16 text-center" style={{ padding: "0.3rem 0.4rem" }} aria-label={`Shirt number for ${s.full_name}`}
-                      defaultValue={s.jersey_no ?? ""} key={s.jersey_no ?? "none"}
-                      onBlur={(e) => { const v = e.target.value ? Number(e.target.value) : null; if (v !== s.jersey_no) run(supabase.from("squad_entries").update({ jersey_no: v }).eq("id", s.id)); }} />
+                  <td className="px-4 py-2.5 font-display text-lg font-semibold tabular">{s.jersey_no ?? <span className="font-sans text-sm font-normal text-muted">-</span>}</td>
+                  <td className="py-2.5 font-medium">
+                    {s.full_name}
+                    {/* On a phone the Captain column is hidden to leave the name its room. */}
+                    {s.is_captain && <span className="ml-1.5 text-xs font-normal text-muted sm:hidden" title="Captain">(C)</span>}
                   </td>
-                  <td className="py-2 font-medium">{s.full_name}</td>
-                  <td className="hidden px-2 py-2 text-muted sm:table-cell">{s.position ? POSITION_LABEL[s.position] : ""}</td>
-                  <td className="px-2 py-2 text-center">
-                    <input type="checkbox" className="h-4 w-4 align-middle accent-[var(--pitch)]" aria-label={`${s.full_name} is captain`} checked={s.is_captain}
-                      onChange={(e) => run(supabase.from("squad_entries").update({ is_captain: e.target.checked }).eq("id", s.id))} />
-                  </td>
-                  <td className="px-4 py-2 text-right">
-                    <button className="text-sm text-card-red hover:underline" onClick={() => removePlayer(s)}>Remove</button>
+                  <td className="hidden px-2 py-2.5 text-muted sm:table-cell">{s.position ? POSITION_LABEL[s.position] : ""}</td>
+                  <td className="hidden px-2 py-2.5 text-center sm:table-cell">{s.is_captain ? "Yes" : ""}</td>
+                  <td className="px-4 py-2.5">
+                    <div className="flex justify-end gap-1">
+                      <button type="button" className="rounded-md p-1.5 text-muted hover:bg-paper hover:text-ink" title="Edit player" aria-label={`Edit ${s.full_name}`} onClick={() => { setError(null); setEdit(s); }}>
+                        <Icon>{ICON_EDIT}</Icon>
+                      </button>
+                      <button type="button" className="rounded-md p-1.5 text-card-red hover:bg-paper" title="Remove from squad" aria-label={`Remove ${s.full_name} from this squad`} onClick={() => removePlayer(s)}>
+                        <Icon>{ICON_DELETE}</Icon>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -391,7 +396,99 @@ function SquadSection({
         </div>
       )}
 
+      {edit && <EditPlayerDrawer squadEntry={edit} categoryName={entry.category_name} onSaved={() => { setEdit(null); onChange(); }} onClose={() => setEdit(null)} />}
     </section>
+  );
+}
+
+const ICON_EDIT = <><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></>;
+const ICON_DELETE = <><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M19 6l-1 14H6L5 6" /><path d="M10 11v6M14 11v6" /></>;
+function Icon({ children }: { children: React.ReactNode }) {
+  return <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{children}</svg>;
+}
+
+/** Side panel for editing a player in a squad: the player's own details, and the shirt number and captaincy in this squad. */
+function EditPlayerDrawer({
+  squadEntry, categoryName, onSaved, onClose,
+}: {
+  squadEntry: SquadView;
+  categoryName: string;
+  onSaved: () => void;
+  onClose: () => void;
+}) {
+  const supabase = createClient();
+  const [name, setName] = useState(squadEntry.full_name);
+  const [dob, setDob] = useState(squadEntry.dob ?? "");
+  const [position, setPosition] = useState(squadEntry.position ?? "");
+  const [jersey, setJersey] = useState(squadEntry.jersey_no?.toString() ?? "");
+  const [captain, setCaptain] = useState(squadEntry.is_captain);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    // The squad first: a shirt number that is already taken stops the save before the player is changed.
+    const squad = await supabase.from("squad_entries")
+      .update({ jersey_no: jersey ? Number(jersey) : null, is_captain: captain }).eq("id", squadEntry.id);
+    if (squad.error) {
+      setBusy(false);
+      return setError(squad.error.code === "23505" ? "That shirt number is already taken in this squad." : errorText(squad.error));
+    }
+    const player = await supabase.from("players")
+      .update({ full_name: name.trim(), dob: dob || null, position: position || null }).eq("id", squadEntry.player_id);
+    setBusy(false);
+    if (player.error) return setError(errorText(player.error));
+    onSaved();
+  }
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end bg-black/40" onClick={() => !busy && onClose()}>
+      <form onSubmit={save} onClick={(e) => e.stopPropagation()} className="flex h-full w-full max-w-lg flex-col bg-paper shadow-xl" aria-label="Edit player">
+        <div className="flex items-center justify-between border-b border-line px-5 py-4">
+          <h2 className="font-display text-2xl font-semibold">Edit player</h2>
+          <button type="button" className="text-2xl leading-none text-muted" onClick={onClose} aria-label="Close">×</button>
+        </div>
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
+          <div>
+            <label htmlFor="ep-name" className="mb-1 block text-sm font-medium">Full name<span className="text-card-red"> *</span></label>
+            <input id="ep-name" className="field" required autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="ep-dob" className="mb-1 block text-sm font-medium">Date of birth</label>
+              <input id="ep-dob" type="date" className="field" value={dob} onChange={(e) => setDob(e.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="ep-pos" className="mb-1 block text-sm font-medium">Position</label>
+              <select id="ep-pos" className="field" value={position} onChange={(e) => setPosition(e.target.value)}>
+                <option value="">Not set</option>
+                {Object.entries(POSITION_LABEL).map(([v, l]) => <option key={v} value={v}>{l} ({v})</option>)}
+              </select>
+            </div>
+          </div>
+          <fieldset className="space-y-4 border-t border-line pt-4">
+            <legend className="float-left mb-1 w-full text-sm text-muted">In the {categoryName} squad</legend>
+            <div className="clear-both">
+              <label htmlFor="ep-shirt" className="mb-1 block text-sm font-medium">Shirt number</label>
+              <input id="ep-shirt" type="number" min={0} className="field w-28" value={jersey} onChange={(e) => setJersey(e.target.value)} />
+            </div>
+            <label className="flex items-center gap-2.5 text-sm">
+              <input type="checkbox" className="h-5 w-5 accent-[var(--pitch)]" checked={captain} onChange={(e) => setCaptain(e.target.checked)} />
+              <span className="font-medium">Captain</span>
+            </label>
+          </fieldset>
+        </div>
+        <div className="border-t border-line px-5 py-4">
+          {error && <p role="alert" className="mb-3 rounded-md border border-card-red px-3 py-2 text-sm text-card-red">{error}</p>}
+          <div className="flex items-center gap-2">
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+            <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>Cancel</button>
+          </div>
+        </div>
+      </form>
+    </div>
   );
 }
 
@@ -505,7 +602,7 @@ function AddPlayerDrawer({
                   <label htmlFor="ap-pos" className="mb-1 block text-sm font-medium">Position</label>
                   <select id="ap-pos" className="field" value={position} onChange={(e) => setPosition(e.target.value)}>
                     <option value="">Not set</option>
-                    {Object.entries(POSITION_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                    {Object.entries(POSITION_LABEL).map(([v, l]) => <option key={v} value={v}>{l} ({v})</option>)}
                   </select>
                 </div>
               </div>

@@ -6,6 +6,7 @@ import { AdminNav, SignOutButton } from "@/components/admin/AdminNav";
 import { getEditions, getSelectedEdition, siteName } from "@/lib/data";
 import { EditionSwitcher } from "@/components/EditionSwitcher";
 import { Backdrop } from "@/components/Backdrop";
+import { fmtDateRange } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Admin", robots: { index: false } };
@@ -57,6 +58,11 @@ export default async function AdminLayout({ children }: { children: React.ReactN
               <span className={`min-w-0 ${editions.length > 1 ? "sr-only sm:not-sr-only" : ""}`}>
                 <span className="block truncate font-display text-xl font-bold leading-tight sm:text-2xl">{title}</span>
                 <span className="block text-xs font-semibold uppercase tracking-widest text-saffron">Admin</span>
+                {edition && (edition.venue || edition.start_date) && (
+                  <span className="block truncate text-sm text-pitch-ink/70">
+                    {[edition.venue, edition.start_date && fmtDateRange(edition.start_date, edition.end_date)].filter(Boolean).join(", ")}
+                  </span>
+                )}
               </span>
             </Link>
             <div className="flex min-w-0 items-center gap-2 text-sm sm:shrink-0">

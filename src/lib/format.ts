@@ -21,6 +21,9 @@ export const fmtLongDay = (iso: string | null) => (iso ? longDayFmt.format(new D
 /** "Sat 5 Dec · 10:00 AM", or "Date TBD". */
 export const fmtKickoff = (iso: string | null) => (iso ? `${fmtDay(iso)} · ${fmtTime(iso)}` : DATE_TBD);
 export const fmtDate = (iso: string) => dateFmt.format(new Date(iso));
+/** "23–27 Dec 2026", or one date when there is no end date (or it is the same day). */
+export const fmtDateRange = (start: string, end?: string | null) =>
+  end && end !== start ? dateFmt.formatRange(new Date(start), new Date(end)) : fmtDate(start);
 
 /** YYYY-MM-DD in tournament time */
 export const localDay = (d: Date | string = new Date()) => isoDayFmt.format(typeof d === "string" ? new Date(d) : d);
@@ -76,11 +79,25 @@ export const STAGE_LABEL: Record<string, string> = {
   final: "Final",
 };
 
+/** Every position a player can have, in the order they are listed and squads are sorted (back to front).
+    The database accepts exactly these codes (players.position in supabase/schema.sql). */
 export const POSITION_LABEL: Record<string, string> = {
   GK: "Goalkeeper",
   DF: "Defender",
+  CB: "Centre back",
+  LB: "Left back",
+  RB: "Right back",
   MF: "Midfielder",
+  DMF: "Defensive midfielder",
+  CMF: "Central midfielder",
+  LMF: "Left midfielder",
+  RMF: "Right midfielder",
+  AMF: "Attacking midfielder",
   FW: "Forward",
+  LWF: "Left wing forward",
+  RWF: "Right wing forward",
+  SS: "Second striker",
+  CF: "Centre forward",
 };
 
 export const NEWS_TYPES: Record<string, string> = {
