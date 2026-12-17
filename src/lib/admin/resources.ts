@@ -1,4 +1,5 @@
 // Describes every table the admin panel can edit. The generic CrudManager reads this.
+import { POSITION_LABEL } from "@/lib/format";
 
 export type FieldType = "text" | "textarea" | "number" | "date" | "datetime" | "select" | "ref" | "checkbox" | "image" | "color";
 
@@ -85,12 +86,7 @@ function teamNames(row: Record<string, unknown>) {
   return [...new Set(squads.map((s) => s.team_entries?.team?.name).filter(Boolean))].join(", ");
 }
 
-const POSITIONS = [
-  { value: "GK", label: "Goalkeeper" },
-  { value: "DF", label: "Defender" },
-  { value: "MF", label: "Midfielder" },
-  { value: "FW", label: "Forward" },
-];
+const POSITIONS = Object.entries(POSITION_LABEL).map(([value, label]) => ({ value, label: `${label} (${value})` }));
 
 export const STAGES = [
   { value: "group", label: "Group stage" },
@@ -212,6 +208,8 @@ export const RESOURCES: Record<string, Resource> = {
       { name: "category_id", label: "Category", type: "ref", required: true, ref: categoryRef },
       { name: "planned_kickoff_at", label: "Kick-off", type: "datetime", emptyText: "TBD",
         help: "Leave empty if the date is not decided yet. The match is then shown as TBD." },
+      { name: "half_minutes", label: "Minutes per half", type: "number",
+        help: "Only if this match is shorter or longer than usual. Leave empty to use the category\u2019s match length." },
       { name: "stage", label: "Stage", type: "select", options: STAGES, default: "group" },
       { name: "group_id", label: "Group", type: "ref", ref: { from: "v_group_options", parentKey: "category_id", dependsOn: "category_id" },
         help: "For a group-stage match, choose the group first: only its teams can then be picked." },

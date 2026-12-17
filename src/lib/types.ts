@@ -65,6 +65,8 @@ export interface MatchView {
   away_name: string;
   away_short: string | null;
   away_logo: string | null;
+  /** Minutes per half set on this match alone; empty when it uses its category's. half_length_minutes already takes it into account. */
+  half_minutes?: number | null;
   /** YYYY-MM-DD in tournament time; empty for a match without a date. */
   match_day: string | null;
   /** 1 or 2 when the same two teams meet twice in this stage; empty otherwise, or on a database not yet upgraded. */

@@ -22,6 +22,40 @@ function knockoutPlan(teams: number, groups: number, third: boolean) {
   return `${matches === 1 ? "1 match: the final." : `${matches} matches, down to the final.`} ${pairing}`;
 }
 
+const STAGE_BY_SIZE: Record<number, { name: string; prefix: string }> = {
+  16: { name: "Round of 16", prefix: "R16-" }, 8: { name: "Quarter-final", prefix: "QF" }, 4: { name: "Semi-final", prefix: "SF" }, 2: { name: "Final", prefix: "F" },
+};
+
+/**
+ * The matches a direct knockout will create for teams in this (draw) order: the same rules as
+ * generate_direct_knockouts in supabase/schema.sql, so what is shown is what gets created.
+ * With a number of teams that is not 2, 4, 8 or 16, the first teams in the order skip the first round.
+ */
+function directPlan(names: string[]) {
+  const n = names.length;
+  let size = 2;
+  while (size < n) size *= 2;
+  let seeds = [1, 2];
+  while (seeds.length < size) seeds = seeds.flatMap((s) => [s, seeds.length * 2 + 1 - s]);
+  // Each place holds a team's name, the code of the match whose winner takes it, or nothing.
+  let places: ({ team: string } | { code: string } | null)[] = seeds.map((s) => (s <= n ? { team: names[s - 1]! } : null));
+  const matches: { stage: string; home: string; away: string }[] = [];
+  const text = (p: { team: string } | { code: string }) => ("team" in p ? p.team : `Winner ${p.code}`);
+  for (; size >= 2; size /= 2) {
+    const next: typeof places = [];
+    for (let i = 0; i < size / 2; i++) {
+      const home = places[2 * i]!, away = places[2 * i + 1]!;
+      if (!home || !away) { next.push(home ?? away); continue; }
+      const code = size === 2 ? "F" : `${STAGE_BY_SIZE[size]!.prefix}${i + 1}`;
+      matches.push({ stage: size === 2 ? "Final" : `${STAGE_BY_SIZE[size]!.name} (${code})`, home: text(home), away: text(away) });
+      next.push({ code });
+    }
+    places = next;
+  }
+  return matches;
+}
+
+type Entry = { id: string; name: string; category_id: string; group_id: string | null };
 type Gap = { entry_id: string; team_name: string; match_id: string; next_match_id: string; gap_minutes: number; matches_between: number };
 
 export function ScheduleManager() {
@@ -36,9 +70,10 @@ export function ScheduleManager() {
   const [busy, setBusy] = useState(false);
   const [noEdition, setNoEdition] = useState(false);
   // Teams per category, and how many of its groups have teams: decides which knockout rounds are offered.
-  const [entries, setEntries] = useState<{ category_id: string; group_id: string | null }[]>([]);
+  const [entries, setEntries] = useState<Entry[]>([]);
   // The category whose "Generate knockouts" choices are open, with what is chosen so far.
-  const [gen, setGen] = useState<{ cat: string; teams: number; third: boolean } | null>(null);
+  // direct: no group stage, the teams go into the bracket in `order` (entry ids, as drawn).
+  const [gen, setGen] = useState<{ cat: string; teams: number; third: boolean; direct: boolean; order: string[] } | null>(null);
 
   const load = useCallback(async () => {
     const ed = await selectedEdition(supabase);
@@ -49,9 +84,9 @@ export function ScheduleManager() {
       supabase.from("v_matches").select("*").eq("edition_id", edId).order("planned_kickoff_at").order("created_at"),
       supabase.from("categories").select("*").eq("edition_id", edId).order("sort_order"),
       supabase.from("v_team_schedule_gaps").select("*").lte("matches_between", 0),
-      supabase.from("v_entries").select("category_id,group_id").eq("edition_id", edId),
+      supabase.from("v_entries").select("id,name,category_id,group_id").eq("edition_id", edId).order("name"),
     ]);
-    setEntries((e.data as { category_id: string; group_id: string | null }[]) ?? []);
+    setEntries((e.data as Entry[]) ?? []);
     setMatches((m.data as MatchView[]) ?? []);
     setCategories((c.data as Category[]) ?? []);
     setGaps((g.data as Gap[]) ?? []);
@@ -93,7 +128,9 @@ export function ScheduleManager() {
   async function generate(cat: Category) {
     if (!gen) return;
     setBusy(true);
-    const { data, error } = await supabase.rpc("generate_knockouts", { p_category: cat.id, p_teams: gen.teams, p_third_place: gen.third });
+    const { data, error } = gen.direct
+      ? await supabase.rpc("generate_direct_knockouts", { p_category: cat.id, p_entries: gen.order, p_third_place: gen.third && gen.order.length >= 4 })
+      : await supabase.rpc("generate_knockouts", { p_category: cat.id, p_teams: gen.teams, p_third_place: gen.third });
     setBusy(false);
     setGen(null);
     setMessage(error
@@ -119,6 +156,26 @@ export function ScheduleManager() {
     const sizes = roundsFor(c);
     const g = groupsIn(c);
     return g >= 2 && sizes.includes(g * 2) ? g * 2 : sizes.includes(4) ? 4 : 2;
+  };
+  /** Open a category's choices. A category with no groups and no group matches starts as a direct knockout. */
+  const openGen = (c: Category) => {
+    const ids = entries.filter((e) => e.category_id === c.id).map((e) => e.id);
+    const direct = groupsIn(c) === 0 && !matches.some((m) => m.category_id === c.id && m.stage === "group");
+    setGen({ cat: c.id, teams: defaultRound(c), third: false, direct: direct && ids.length <= 16, order: ids });
+  };
+  const nameOf = (id: string) => entries.find((e) => e.id === id)?.name ?? "";
+  const move = (i: number, by: number) => {
+    const order = [...gen!.order];
+    [order[i], order[i + by]] = [order[i + by]!, order[i]!];
+    setGen({ ...gen!, order });
+  };
+  const shuffle = () => {
+    const order = [...gen!.order];
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j]!, order[i]!];
+    }
+    setGen({ ...gen!, order });
   };
   // Categories that have a bracket, or enough teams to make one.
   const bracketCats = categories.filter((c) => hasKnockouts(c) || teamsIn(c) >= 2);
@@ -148,7 +205,7 @@ export function ScheduleManager() {
                 <button key={c.id} className="btn btn-ghost" disabled={busy} title="Fill in the teams that can now be decided" onClick={() => resolve(c)}>{dot}{c.name} bracket</button>
               ) : (
                 <button key={c.id} className="btn btn-accent" disabled={busy} aria-expanded={gen?.cat === c.id}
-                  onClick={() => { setMessage(null); setGen(gen?.cat === c.id ? null : { cat: c.id, teams: defaultRound(c), third: false }); }}>
+                  onClick={() => { setMessage(null); if (gen?.cat === c.id) setGen(null); else openGen(c); }}>
                   {dot}Generate {c.name} knockouts
                 </button>
               );
@@ -156,23 +213,69 @@ export function ScheduleManager() {
           </div>
           {categories.filter((c) => gen?.cat === c.id).map((c) => (
             <div key={c.id} className="mt-3 space-y-3 rounded-lg bg-paper p-3 text-sm">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <label className="flex items-center gap-2">
-                  <span className="font-medium">{c.name} starts with</span>
-                  <select className="field w-auto" value={gen!.teams} onChange={(e) => setGen({ ...gen!, teams: Number(e.target.value) })}>
-                    {roundsFor(c).map((n) => <option key={n} value={n}>{ROUNDS[n]}{n > 2 ? ` (${n} teams)` : ""}</option>)}
-                  </select>
-                </label>
-                {gen!.teams >= 4 && (
-                  <label className="flex items-center gap-2">
-                    <input type="checkbox" className="h-5 w-5 accent-[var(--pitch)]" checked={gen!.third} onChange={(e) => setGen({ ...gen!, third: e.target.checked })} />
-                    <span>Third-place match</span>
-                  </label>
-                )}
+              <div className="inline-flex rounded-lg border border-line p-0.5">
+                {[false, true].map((direct) => (
+                  <button key={String(direct)} type="button" aria-pressed={gen!.direct === direct} disabled={direct && gen!.order.length > 16}
+                    onClick={() => setGen({ ...gen!, direct })}
+                    className={`rounded-md px-3 py-1.5 font-medium ${gen!.direct === direct ? "bg-ink text-paper" : "text-muted"}`}>
+                    {direct ? "Direct knockout" : "After group stage"}
+                  </button>
+                ))}
               </div>
-              <p className="text-muted">
-                {knockoutPlan(gen!.teams, groupsIn(c), gen!.third)} They are created with no date (TBD): set each one under Matches.
-              </p>
+              {gen!.direct ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-medium">{c.name}: teams in draw order</p>
+                    <button type="button" className="btn btn-ghost" onClick={shuffle}>Draw at random</button>
+                  </div>
+                  <ol className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
+                    {gen!.order.map((id, i) => (
+                      <li key={id} className="flex items-center gap-2 px-3 py-1.5">
+                        <span className="w-6 font-display text-lg font-semibold tabular text-muted">{i + 1}</span>
+                        <span className="min-w-0 flex-1 break-words font-medium">{nameOf(id)}</span>
+                        <button type="button" className="rounded-md px-2 py-1 text-lg leading-none text-muted hover:bg-paper hover:text-ink disabled:opacity-30"
+                          disabled={i === 0} aria-label={`Move ${nameOf(id)} up`} onClick={() => move(i, -1)}>↑</button>
+                        <button type="button" className="rounded-md px-2 py-1 text-lg leading-none text-muted hover:bg-paper hover:text-ink disabled:opacity-30"
+                          disabled={i === gen!.order.length - 1} aria-label={`Move ${nameOf(id)} down`} onClick={() => move(i, 1)}>↓</button>
+                      </li>
+                    ))}
+                  </ol>
+                  {gen!.order.length >= 4 && (
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" className="h-5 w-5 accent-[var(--pitch)]" checked={gen!.third} onChange={(e) => setGen({ ...gen!, third: e.target.checked })} />
+                      <span>Third-place match</span>
+                    </label>
+                  )}
+                  <div>
+                    <p className="mb-1 font-medium">Matches that will be created</p>
+                    <ul className="space-y-0.5 text-muted">
+                      {directPlan(gen!.order.map(nameOf)).map((m) => (
+                        <li key={m.stage}>{m.stage}: <span className="text-ink">{m.home}</span> v <span className="text-ink">{m.away}</span></li>
+                      ))}
+                    </ul>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                    <label className="flex items-center gap-2">
+                      <span className="font-medium">{c.name} starts with</span>
+                      <select className="field w-auto" value={gen!.teams} onChange={(e) => setGen({ ...gen!, teams: Number(e.target.value) })}>
+                        {roundsFor(c).map((n) => <option key={n} value={n}>{ROUNDS[n]}{n > 2 ? ` (${n} teams)` : ""}</option>)}
+                      </select>
+                    </label>
+                    {gen!.teams >= 4 && (
+                      <label className="flex items-center gap-2">
+                        <input type="checkbox" className="h-5 w-5 accent-[var(--pitch)]" checked={gen!.third} onChange={(e) => setGen({ ...gen!, third: e.target.checked })} />
+                        <span>Third-place match</span>
+                      </label>
+                    )}
+                  </div>
+                  <p className="text-muted">
+                    {knockoutPlan(gen!.teams, groupsIn(c), gen!.third)} They are created with no date (TBD): set each one under Matches.
+                  </p>
+                </>
+              )}
               <div className="flex gap-2">
                 <button className="btn btn-accent" disabled={busy} onClick={() => generate(c)}>Create matches</button>
                 <button className="btn btn-ghost" onClick={() => setGen(null)}>Cancel</button>

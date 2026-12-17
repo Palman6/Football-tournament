@@ -140,7 +140,7 @@ export default async function PlayerPage({ params }: { params: Promise<{ id: str
         </section>
       )}
 
-      {player.bio && player.bio !== "Demo player" && <p className="max-w-prose leading-relaxed">{player.bio}</p>}
+      {player.bio && player.bio !== "Demo player" && <p className="leading-relaxed">{player.bio}</p>}
     </div>
   );
 }

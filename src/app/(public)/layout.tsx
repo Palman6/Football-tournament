@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Backdrop } from "@/components/Backdrop";
 import { PublicNav } from "@/components/PublicNav";
 import { getCurrentEdition, siteName } from "@/lib/data";
-import { fmtDate } from "@/lib/format";
+import { fmtDateRange } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -35,7 +35,7 @@ export default async function PublicLayout({ children }: { children: React.React
                 <span className="line-clamp-3 font-display text-xl font-bold leading-[1.1] sm:line-clamp-none sm:block sm:truncate sm:text-3xl sm:leading-tight">{title}</span>
                 {edition && (
                   <span className="block truncate text-sm text-pitch-ink/70">
-                    {[edition.venue, edition.start_date && fmtDate(edition.start_date)].filter(Boolean).join(", ")}
+                    {[edition.venue, edition.start_date && fmtDateRange(edition.start_date, edition.end_date)].filter(Boolean).join(", ")}
                   </span>
                 )}
               </span>
